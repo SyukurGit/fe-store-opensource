@@ -1,11 +1,10 @@
 // Digimest Unified Order History Engine
-// Manages local order storage, real-time payment states, 15-min expiration audit & UI rendering
+// Manages local order storage, real-time server status sync, and UI rendering
 
 const DigimestOrders = (() => {
   const PRIMARY_STORAGE_KEY = 'digimest_orders';
   const LEGACY_STORAGE_KEYS = ['digihub_orders', 'diginest_orders', 'storeku_orders', 'storeku_history'];
 
-  // Format currency helper
   function formatIDR(num) {
     if (window.DigimestCurrency && typeof window.DigimestCurrency.format === 'function') {
       return window.DigimestCurrency.format(num);
@@ -13,7 +12,6 @@ const DigimestOrders = (() => {
     return 'Rp ' + Number(num || 0).toLocaleString('id-ID');
   }
 
-  // Safe escape HTML
   function escapeHtml(str) {
     if (!str) return '';
     return String(str).replace(/[&<>'"]/g, tag => ({
@@ -21,7 +19,6 @@ const DigimestOrders = (() => {
     }[tag] || tag));
   }
 
-  // Safe timestamp parser (normalizes strings without timezone as UTC)
   function parseTimestamp(dateStr) {
     if (!dateStr) return null;
     if (typeof dateStr === 'number') return isNaN(dateStr) ? null : dateStr;
@@ -35,20 +32,19 @@ const DigimestOrders = (() => {
     return isNaN(t) ? null : t;
   }
 
-  // Check if order or expiration timestamp has elapsed
+  // Only treat an order as expired when it is PENDING (never flag PAID or CANCELLED as expired)
   function isExpired(target) {
     if (!target) return false;
 
-    // If passed an order object
     if (typeof target === 'object') {
       if (target.payment_status === 'EXPIRED') return true;
+      if (target.payment_status && target.payment_status !== 'PENDING') return false;
 
       if (target.expires_at) {
         const expTime = parseTimestamp(target.expires_at);
         if (expTime) return Date.now() > expTime;
       }
 
-      // Fallback: created_at + 15 minutes
       if (target.created_at) {
         const createTime = parseTimestamp(target.created_at);
         if (createTime) return Date.now() > (createTime + 15 * 60 * 1000);
@@ -57,29 +53,23 @@ const DigimestOrders = (() => {
       return false;
     }
 
-    // If passed a timestamp or date string directly
     const expTime = parseTimestamp(target);
     if (!expTime) return false;
     return Date.now() > expTime;
   }
 
-  // Read one storage key without letting a single corrupt entry wipe everything
   function readOrdersKey(key) {
     try {
       const parsed = JSON.parse(localStorage.getItem(key) || '[]');
       return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
-      console.warn('DigihubOrders: Skipping unreadable storage key:', key);
       return [];
     }
   }
 
-  // Retrieve and auto-migrate legacy history
   function getOrders() {
     try {
-      let orders = readOrdersKey(PRIMARY_STORAGE_KEY);
-      
-      // Auto-migrate from legacy keys if primary is empty or legacy has unmerged items
+      const orders = readOrdersKey(PRIMARY_STORAGE_KEY);
       let merged = false;
       const existingInv = new Set(orders.map(o => o.invoice_number));
 
@@ -112,12 +102,10 @@ const DigimestOrders = (() => {
 
       return Array.isArray(orders) ? orders : [];
     } catch (e) {
-      console.warn('DigihubOrders: Failed to read orders from localStorage:', e);
       return [];
     }
   }
 
-  // Save or update an order in storage
   function saveOrder(orderData) {
     if (!orderData || !orderData.invoice_number) return;
 
@@ -126,7 +114,6 @@ const DigimestOrders = (() => {
       const existingIdx = list.findIndex(o => o.invoice_number === orderData.invoice_number);
 
       if (existingIdx >= 0) {
-        // Merge existing fields to avoid losing claim_code or product details
         list[existingIdx] = {
           ...list[existingIdx],
           ...orderData,
@@ -135,7 +122,6 @@ const DigimestOrders = (() => {
           expires_at: orderData.expires_at || list[existingIdx].expires_at || null
         };
       } else {
-        // New order pushed to front (keep every field so crypto orders render correctly)
         list.unshift({
           ...orderData,
           invoice_number: orderData.invoice_number,
@@ -153,18 +139,15 @@ const DigimestOrders = (() => {
       localStorage.setItem(PRIMARY_STORAGE_KEY, JSON.stringify(list));
       localStorage.setItem('storeku_orders', JSON.stringify(list));
       updateBadge();
-    } catch (e) {
-      console.warn('DigihubOrders: Failed to save order:', e);
-    }
+    } catch (e) {}
   }
 
-  // Update specific order status
   function updateOrderStatus(invoiceNumber, status) {
     if (!invoiceNumber) return;
     try {
-      let list = getOrders();
+      const list = getOrders();
       let changed = false;
-      for (let item of list) {
+      for (const item of list) {
         if (item.invoice_number === invoiceNumber) {
           item.payment_status = status;
           changed = true;
@@ -173,23 +156,29 @@ const DigimestOrders = (() => {
       if (changed) {
         localStorage.setItem(PRIMARY_STORAGE_KEY, JSON.stringify(list));
         localStorage.setItem('storeku_orders', JSON.stringify(list));
+        updateBadge();
       }
-    } catch (e) {
-      console.warn('DigihubOrders: Failed to update order status:', e);
-    }
+    } catch (e) {}
   }
 
-  // Update navbar badge count
+  // Count only active orders (PAID + unexpired PENDING); exclude EXPIRED & CANCELLED
   function updateBadge() {
     const list = getOrders();
+    const activeCount = list.filter(o => {
+      const st = o.payment_status || 'PENDING';
+      if (st === 'PAID') return true;
+      if (st === 'PENDING' && !isExpired(o)) return true;
+      return false;
+    }).length;
+
     const badges = document.querySelectorAll('#historyBadge, .history-badge-count');
     badges.forEach(badge => {
-      if (list.length > 0) {
+      if (activeCount > 0) {
         if (badge.classList.contains('hamburger-badge-dot')) {
           badge.style.display = 'block';
         } else {
-          badge.textContent = list.length;
-          badge.style.display = 'inline-block';
+          badge.textContent = String(activeCount);
+          badge.style.display = 'inline-flex';
         }
       } else {
         badge.style.display = 'none';
@@ -197,12 +186,10 @@ const DigimestOrders = (() => {
     });
   }
 
-  // Remove a single order from history
   function removeOrder(invoiceNumber, containerId) {
     if (!invoiceNumber) return;
     try {
-      let list = getOrders();
-      list = list.filter(o => o.invoice_number !== invoiceNumber);
+      let list = getOrders().filter(o => o.invoice_number !== invoiceNumber);
       localStorage.setItem(PRIMARY_STORAGE_KEY, JSON.stringify(list));
       for (const legKey of LEGACY_STORAGE_KEYS) {
         try {
@@ -217,31 +204,23 @@ const DigimestOrders = (() => {
       if (containerId) {
         renderHistoryList(containerId, true);
       }
-    } catch (e) {
-      console.warn('DigimestOrders: Failed to remove order:', e);
-    }
+    } catch (e) {}
   }
 
-  // Clear all expired or cancelled orders from history
   function clearExpiredOrders(containerId) {
     try {
-      let list = getOrders();
-      list = list.filter(o => {
+      const keepActive = o => {
         if (o.payment_status === 'EXPIRED' || o.payment_status === 'CANCELLED') return false;
-        if (o.payment_status === 'PENDING' && isExpired(o)) return false;
+        if ((!o.payment_status || o.payment_status === 'PENDING') && isExpired(o)) return false;
         return true;
-      });
+      };
+      const list = getOrders().filter(keepActive);
       localStorage.setItem(PRIMARY_STORAGE_KEY, JSON.stringify(list));
       for (const legKey of LEGACY_STORAGE_KEYS) {
         try {
-          let legacy = JSON.parse(localStorage.getItem(legKey) || '[]');
+          const legacy = JSON.parse(localStorage.getItem(legKey) || '[]');
           if (Array.isArray(legacy)) {
-            legacy = legacy.filter(o => {
-              if (o.payment_status === 'EXPIRED' || o.payment_status === 'CANCELLED') return false;
-              if (o.payment_status === 'PENDING' && isExpired(o)) return false;
-              return true;
-            });
-            localStorage.setItem(legKey, JSON.stringify(legacy));
+            localStorage.setItem(legKey, JSON.stringify(legacy.filter(keepActive)));
           }
         } catch (e) {}
       }
@@ -249,23 +228,20 @@ const DigimestOrders = (() => {
       if (containerId) {
         renderHistoryList(containerId, true);
       }
-    } catch (e) {
-      console.warn('DigimestOrders: Failed to clear expired orders:', e);
-    }
+    } catch (e) {}
   }
 
-  // Background sync for pending orders against backend API
   let isSyncing = false;
   let lastSyncTime = 0;
 
   async function syncPendingOrders(containerId) {
     const now = Date.now();
-    if (isSyncing || (now - lastSyncTime < 8000)) return;
+    if (isSyncing || (now - lastSyncTime < 5000)) return;
     isSyncing = true;
     lastSyncTime = now;
 
     try {
-      let list = getOrders();
+      const list = getOrders();
       const pendingOrders = list.filter(o => !o.payment_status || o.payment_status === 'PENDING');
       if (pendingOrders.length === 0) {
         isSyncing = false;
@@ -294,7 +270,6 @@ const DigimestOrders = (() => {
               order.expires_at = json.data.expires_at;
               changed = true;
             }
-            // Backfill payment metadata for orders saved before the whitelist fix
             ['payment_gateway', 'payment_method', 'payment_channel', 'crypto_amount_str', 'crypto_currency'].forEach(key => {
               if (json.data[key] && !order[key]) {
                 order[key] = json.data[key];
@@ -317,14 +292,11 @@ const DigimestOrders = (() => {
           renderHistoryList(containerId, true);
         }
       }
-    } catch (e) {
-      console.warn('DigimestOrders: Background sync failed:', e);
     } finally {
       isSyncing = false;
     }
   }
 
-  // Render modal list
   function renderHistoryList(containerId = 'historyListContainer', skipSync = false) {
     const targetId = containerId || 'historyListContainer';
     const container = document.getElementById(targetId);
@@ -333,35 +305,27 @@ const DigimestOrders = (() => {
     const isEn = (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang === 'en') ||
                  (typeof window !== 'undefined' && window.location && window.location.pathname.startsWith('/en'));
 
-    let list = getOrders();
-
-    // Local audit: immediately flag pending items that have expired by time
-    let hasLocalChanges = false;
-    for (const item of list) {
-      if ((!item.payment_status || item.payment_status === 'PENDING') && isExpired(item)) {
-        item.payment_status = 'EXPIRED';
-        hasLocalChanges = true;
-      }
-    }
-    if (hasLocalChanges) {
-      localStorage.setItem(PRIMARY_STORAGE_KEY, JSON.stringify(list));
-      localStorage.setItem('storeku_orders', JSON.stringify(list));
-    }
+    const list = getOrders();
 
     if (list.length === 0) {
       const emptyTitle = isEn ? 'No Order History Yet' : 'Belum Ada Riwayat Pesanan';
-      const emptyDesc = isEn 
-        ? 'Orders you place will be automatically recorded in this browser without needing an account.'
-        : 'Pesanan yang Anda buat akan otomatis tercatat di browser ini tanpa perlu registrasi akun.';
-      const exploreBtnText = isEn ? 'Explore Store Catalog ➔' : 'Jelajahi Katalog Toko ➔';
+      const emptyDesc = isEn
+        ? 'Orders you place are saved in this browser so you can track payment or view licenses anytime.'
+        : 'Pesanan yang Anda buat otomatis tersimpan di browser ini tanpa perlu akun login.';
+      const exploreBtnText = isEn ? 'Browse Catalog' : 'Jelajahi Katalog';
       const catalogHref = isEn ? '/en/' : '/';
 
       container.innerHTML = `
-        <div style="text-align: center; padding: 2.5rem 1rem; color: var(--text-muted);">
-          <div style="font-size: 2.2rem; margin-bottom: 0.5rem; opacity: 0.7;">📦</div>
-          <div style="font-weight: 600; color: var(--text-main); margin-bottom: 0.25rem;">${emptyTitle}</div>
-          <div style="font-size: 0.82rem; margin-bottom: 1.25rem;">${emptyDesc}</div>
-          <a href="${catalogHref}" class="btn-buy" style="display: inline-block; padding: 0.55rem 1.4rem; font-size: 0.85rem; text-decoration: none;" onclick="document.getElementById('historyModal')?.classList.remove('open'); document.body.style.overflow = '';">
+        <div class="catalog-state-box">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="8" y1="13" x2="16" y2="13"></line>
+            <line x1="8" y1="17" x2="13" y2="17"></line>
+          </svg>
+          <strong>${emptyTitle}</strong>
+          <p style="margin:0; font-size:0.875rem;">${emptyDesc}</p>
+          <a href="${catalogHref}" class="btn-buy" onclick="document.getElementById('historyModal')?.classList.remove('open'); document.body.classList.remove('modal-open'); document.body.style.overflow = '';">
             ${exploreBtnText}
           </a>
         </div>
@@ -369,13 +333,16 @@ const DigimestOrders = (() => {
       return;
     }
 
-    // Check if there are any expired or cancelled orders to show clear banner
-    const hasExpiredOrCancelled = list.some(item => item.payment_status === 'EXPIRED' || item.payment_status === 'CANCELLED' || isExpired(item));
-    
+    const hasExpiredOrCancelled = list.some(item =>
+      item.payment_status === 'EXPIRED' ||
+      item.payment_status === 'CANCELLED' ||
+      ((!item.payment_status || item.payment_status === 'PENDING') && isExpired(item))
+    );
+
     let html = '';
     if (hasExpiredOrCancelled) {
-      const bannerText = isEn ? '⚠️ Expired / cancelled orders found' : '⚠️ Ditemukan pesanan kadaluarsa / dibatalkan';
-      const clearBtnText = isEn ? 'Clear Expired Orders' : 'Bersihkan Riwayat Kadaluarsa';
+      const bannerText = isEn ? 'Expired or cancelled orders present' : 'Terdapat pesanan kedaluwarsa / dibatalkan';
+      const clearBtnText = isEn ? 'Clear Expired' : 'Bersihkan';
       html += `
         <div class="history-clear-bar">
           <span>${bannerText}</span>
@@ -389,7 +356,7 @@ const DigimestOrders = (() => {
       const claim = escapeHtml(item.claim_code);
       const name = escapeHtml(item.product_name);
       const qty = item.quantity || 1;
-      
+
       const isBinanceOrder = (item.payment_gateway === 'BINANCE' || item.payment_method === 'BINANCE_PAY');
       const isBep20Order = (item.payment_gateway === 'USDT_BEP20' || item.payment_method === 'CRYPTO' || item.payment_channel === 'BEP20');
       let amountStr;
@@ -401,15 +368,14 @@ const DigimestOrders = (() => {
         amountStr = formatIDR(item.total_amount);
       }
 
-      let effectiveStatus = item.payment_status || 'PENDING';
-      const expiredByTime = effectiveStatus === 'PENDING' && isExpired(item);
+      const effectiveStatus = item.payment_status || 'PENDING';
+      const pendingTimedOut = effectiveStatus === 'PENDING' && isExpired(item);
 
       if (effectiveStatus === 'PAID') {
-        // Paid item (clickable to claim)
         const claimUrl = isEn ? `/en/claim?code=${encodeURIComponent(item.claim_code || item.invoice_number)}` : `/claim?code=${encodeURIComponent(item.claim_code || item.invoice_number)}`;
-        const paidBadge = isEn ? '● Paid' : '● Lunas';
-        const claimLabel = isEn ? 'Claim Code:' : 'Kode Klaim:';
-        const claimBtn = isEn ? 'View License 🔑' : 'Buka Lisensi 🔑';
+        const paidBadge = isEn ? 'Paid' : 'Lunas';
+        const claimLabel = isEn ? 'Access Code:' : 'Kode Akses:';
+        const claimBtn = isEn ? 'View Order' : 'Lihat Pesanan';
 
         return `
           <div class="order-history-card active-card" onclick="window.location.href='${claimUrl}'">
@@ -420,101 +386,97 @@ const DigimestOrders = (() => {
               </div>
               <div class="order-card-meta">
                 <span>${inv}</span>
-                <span>•</span>
-                <span>Qty: ${qty}</span>
-                <span>•</span>
-                <strong style="color: #10b981;">${amountStr}</strong>
+                <span>·</span>
+                <span>Qty ${qty}</span>
+                <span>·</span>
+                <strong>${amountStr}</strong>
               </div>
-              <div class="order-card-sub" style="color: #a855f7;">
-                ${claimLabel} <code style="color: #c084fc; font-weight: 700;">${claim || '-'}</code>
+              <div class="order-card-sub">
+                ${claimLabel} <code class="code-pill">${claim || '-'}</code>
               </div>
             </div>
             <div class="order-card-action">
-              <a href="${claimUrl}" class="btn-history-action btn-history-claim" onclick="event.stopPropagation();">
-                ${claimBtn}
-              </a>
+              <a href="${claimUrl}" class="btn-history-action" onclick="event.stopPropagation();">${claimBtn}</a>
             </div>
           </div>
         `;
       } else if (effectiveStatus === 'CANCELLED') {
-        // Cancelled order (DISABLED, 100% non-clickable with delete button)
-        const cancelledBadge = isEn ? '✕ Cancelled' : '✕ Dibatalkan';
-        const cancelledSub = isEn ? 'Order was cancelled by buyer' : 'Pesanan telah dibatalkan oleh pembeli';
+        const cancelledBadge = isEn ? 'Cancelled' : 'Dibatalkan';
+        const cancelledSub = isEn ? 'Order was cancelled by buyer' : 'Pesanan dibatalkan pembeli';
         const deleteTitle = isEn ? 'Remove from history' : 'Hapus dari riwayat';
 
         return `
           <div class="order-history-card order-card-disabled">
             <div class="order-card-main">
               <div class="order-card-header">
-                <span class="order-card-title" style="color: #9ca3af;">${name}</span>
+                <span class="order-card-title">${name}</span>
                 <span class="badge-history badge-history-cancelled">${cancelledBadge}</span>
               </div>
               <div class="order-card-meta">
                 <span>${inv}</span>
-                <span>•</span>
-                <span>Qty: ${qty}</span>
-                <span>•</span>
+                <span>·</span>
+                <span>Qty ${qty}</span>
+                <span>·</span>
                 <span>${amountStr}</span>
               </div>
-              <div class="order-card-sub" style="color: #6b7280;">
-                ${cancelledSub}
-              </div>
+              <div class="order-card-sub">${cancelledSub}</div>
             </div>
             <div class="order-card-action">
               <span class="btn-history-disabled">${cancelledBadge}</span>
-              <button type="button" class="btn-history-delete" title="${deleteTitle}" onclick="event.stopPropagation(); DigimestOrders.removeOrder('${inv}', '${escapeHtml(targetId)}');">✕</button>
+              <button type="button" class="btn-history-delete" title="${deleteTitle}" aria-label="${deleteTitle}" onclick="event.stopPropagation(); DigimestOrders.removeOrder('${inv}', '${escapeHtml(targetId)}');">✕</button>
             </div>
           </div>
         `;
-      } else if (effectiveStatus === 'EXPIRED' || expiredByTime) {
-        // Expired order (DISABLED, 100% non-clickable with delete button)
-        const expiredBadge = isEn ? '⌛ Expired' : '⌛ Kadaluarsa';
-        const expiredSub = isEn ? 'Payment window has expired' : 'Batas waktu bayar telah habis';
+      } else if (effectiveStatus === 'EXPIRED') {
+        const expiredBadge = isEn ? 'Expired' : 'Kedaluwarsa';
+        const expiredSub = isEn ? 'Payment window has expired' : 'Batas waktu pembayaran telah habis';
         const deleteTitle = isEn ? 'Remove from history' : 'Hapus dari riwayat';
 
         return `
           <div class="order-history-card order-card-disabled">
             <div class="order-card-main">
               <div class="order-card-header">
-                <span class="order-card-title" style="color: #9ca3af;">${name}</span>
+                <span class="order-card-title">${name}</span>
                 <span class="badge-history badge-history-expired">${expiredBadge}</span>
               </div>
               <div class="order-card-meta">
                 <span>${inv}</span>
-                <span>•</span>
-                <span>Qty: ${qty}</span>
-                <span>•</span>
+                <span>·</span>
+                <span>Qty ${qty}</span>
+                <span>·</span>
                 <span>${amountStr}</span>
               </div>
-              <div class="order-card-sub" style="color: #6b7280;">
-                ${expiredSub}
-              </div>
+              <div class="order-card-sub">${expiredSub}</div>
             </div>
             <div class="order-card-action">
               <span class="btn-history-disabled">${expiredBadge}</span>
-              <button type="button" class="btn-history-delete" title="${deleteTitle}" onclick="event.stopPropagation(); DigimestOrders.removeOrder('${inv}', '${escapeHtml(targetId)}');">✕</button>
+              <button type="button" class="btn-history-delete" title="${deleteTitle}" aria-label="${deleteTitle}" onclick="event.stopPropagation(); DigimestOrders.removeOrder('${inv}', '${escapeHtml(targetId)}');">✕</button>
             </div>
           </div>
         `;
       } else {
-        // Unpaid pending order (CLICKABLE to pay with respective gateway)
         const payUrl = isEn ? `/en/payment?inv=${encodeURIComponent(item.invoice_number)}` : `/payment?inv=${encodeURIComponent(item.invoice_number)}`;
-        const pendingBadge = isEn ? '⏳ Unpaid' : '⏳ Belum Bayar';
+        const pendingBadge = pendingTimedOut
+          ? (isEn ? 'Verify Status' : 'Cek Status')
+          : (isEn ? 'Unpaid' : 'Belum Bayar');
         let pendingSub;
         let payBtn;
-        if (isBinanceOrder) {
-          pendingSub = isEn ? 'Click to pay via Binance Pay (USDT) now ➔' : 'Klik untuk bayar via Binance Pay (USDT) sekarang ➔';
-          payBtn = isEn ? 'Pay Binance ➔' : 'Bayar Binance ➔';
+        if (pendingTimedOut) {
+          pendingSub = isEn ? 'Check payment status on cashier page' : 'Periksa status pembayaran terbaru';
+          payBtn = isEn ? 'Check Status' : 'Cek Status';
+        } else if (isBinanceOrder) {
+          pendingSub = isEn ? 'Complete payment via Binance Pay' : 'Lanjutkan pembayaran Binance Pay';
+          payBtn = isEn ? 'Pay Binance' : 'Bayar Binance';
         } else if (isBep20Order) {
-          pendingSub = isEn ? 'Click to pay via USDT (BEP-20) now ➔' : 'Klik untuk bayar via USDT (BEP-20) sekarang ➔';
-          payBtn = isEn ? 'Pay USDT ➔' : 'Bayar USDT ➔';
+          pendingSub = isEn ? 'Complete payment via USDT (BEP-20)' : 'Lanjutkan pembayaran USDT (BEP-20)';
+          payBtn = isEn ? 'Pay USDT' : 'Bayar USDT';
         } else {
-          pendingSub = isEn ? 'Click to scan & pay QRIS now ➔' : 'Klik untuk scan & bayar QRIS sekarang ➔';
-          payBtn = isEn ? 'Pay QRIS ➔' : 'Bayar QRIS ➔';
+          pendingSub = isEn ? 'Complete payment via QRIS' : 'Lanjutkan pembayaran QRIS';
+          payBtn = isEn ? 'Pay QRIS' : 'Bayar QRIS';
         }
 
         return `
-          <div class="order-history-card active-card highlight-unpaid" onclick="window.location.href='${payUrl}'">
+          <div class="order-history-card active-card" onclick="window.location.href='${payUrl}'">
             <div class="order-card-main">
               <div class="order-card-header">
                 <span class="order-card-title">${name}</span>
@@ -522,19 +484,15 @@ const DigimestOrders = (() => {
               </div>
               <div class="order-card-meta">
                 <span>${inv}</span>
-                <span>•</span>
-                <span>Qty: ${qty}</span>
-                <span>•</span>
-                <strong style="color: #fbbf24;">${amountStr}</strong>
+                <span>·</span>
+                <span>Qty ${qty}</span>
+                <span>·</span>
+                <strong>${amountStr}</strong>
               </div>
-              <div class="order-card-sub" style="color: #fbbf24;">
-                ${pendingSub}
-              </div>
+              <div class="order-card-sub">${pendingSub}</div>
             </div>
             <div class="order-card-action">
-              <a href="${payUrl}" class="btn-history-action btn-history-pay" onclick="event.stopPropagation();">
-                ${payBtn}
-              </a>
+              <a href="${payUrl}" class="btn-history-action" onclick="event.stopPropagation();">${payBtn}</a>
             </div>
           </div>
         `;
@@ -543,13 +501,11 @@ const DigimestOrders = (() => {
 
     container.innerHTML = html;
 
-    // Trigger background sync if not skipped
     if (!skipSync) {
       syncPendingOrders(targetId);
     }
   }
 
-  // Unified modal openers & closers
   function openHistoryModal(containerId = 'historyListContainer', modalId = 'historyModal') {
     const targetContainerId = containerId || 'historyListContainer';
     const targetModalId = modalId || 'historyModal';
@@ -557,6 +513,7 @@ const DigimestOrders = (() => {
     const modal = document.getElementById(targetModalId);
     if (modal) {
       modal.classList.add('open');
+      document.body.classList.add('modal-open');
       document.body.style.overflow = 'hidden';
     }
   }
@@ -566,11 +523,11 @@ const DigimestOrders = (() => {
     const modal = document.getElementById(targetModalId);
     if (modal) {
       modal.classList.remove('open');
+      document.body.classList.remove('modal-open');
       document.body.style.overflow = '';
     }
   }
 
-  // Public Interface
   return {
     getOrders,
     saveOrder,
@@ -587,19 +544,10 @@ const DigimestOrders = (() => {
   };
 })();
 
-// Export globally with backwards-compatible aliases
 window.DigimestOrders = DigimestOrders;
 window.DigihubOrders = DigimestOrders;
 window.StoreKuOrders = DigimestOrders;
 
-// Auto-init badge on DOM ready
 document.addEventListener('DOMContentLoaded', () => {
   DigimestOrders.updateBadge();
 });
-
-// Support & social links are hydrated centrally by /js/support-links.js
-
-// Currency Engine & Mobile Navigation have been modularized into:
-// - /js/currency.js (window.DigimestCurrency)
-// - /js/nav-mobile.js (window.DigimestNav)
-

@@ -71,7 +71,7 @@
                    (typeof window !== 'undefined' && window.location && window.location.pathname.startsWith('/en'));
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(() => {
-          DigimestUtils.showToast(isEn ? 'Copied to clipboard! 📋' : 'Berhasil disalin ke clipboard! 📋');
+          DigimestUtils.showToast(isEn ? 'Copied to clipboard.' : 'Berhasil disalin ke clipboard.');
         }).catch(() => {
           DigimestUtils.fallbackCopyText(text, isEn);
         });
@@ -93,7 +93,7 @@
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-        DigimestUtils.showToast(isEn ? 'Copied to clipboard! 📋' : 'Berhasil disalin!');
+        DigimestUtils.showToast(isEn ? 'Copied to clipboard.' : 'Berhasil disalin ke clipboard.');
       } catch (e) {
         DigimestUtils.showToast(isEn ? 'Failed to copy.' : 'Gagal menyalin.');
       }

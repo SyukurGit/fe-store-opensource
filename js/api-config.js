@@ -72,9 +72,10 @@ window.digimestClientCountry = sessionStorage.getItem('digimest_client_country')
 
   // 1. FIRST TIME VISITOR (No saved language preference yet)
   if (!savedLang) {
-    const isIndo = detectedCountry === 'ID';
-    const initialLang = isIndo ? 'id' : 'en';
-    const initialCur = isIndo ? 'IDR' : 'USD';
+    // Respect explicit /en/ entry URLs instead of bouncing buyers away from English pages
+    const isIndo = !isEnCurrent && (detectedCountry === 'ID');
+    const initialLang = (isEnCurrent || !isIndo) ? 'en' : 'id';
+    const initialCur = (initialLang === 'id') ? 'IDR' : 'USD';
 
     try {
       localStorage.setItem('digimest_lang', initialLang);
@@ -89,13 +90,6 @@ window.digimestClientCountry = sessionStorage.getItem('digimest_client_country')
       const search = window.location.search || '';
       const hash = window.location.hash || '';
       const target = baseRoute ? ('/en/' + baseRoute + search + hash) : ('/en/' + search + hash);
-      window.location.replace(target);
-      return;
-    } else if (initialLang === 'id' && isEnCurrent) {
-      const baseRoute = cleanRoute.replace(/^en\/?/, '');
-      const search = window.location.search || '';
-      const hash = window.location.hash || '';
-      const target = baseRoute ? ('/' + baseRoute + search + hash) : ('/' + search + hash);
       window.location.replace(target);
       return;
     }
@@ -186,7 +180,7 @@ window.digimestApi = function(endpoint) {
 })();
 
 // Current App Build Version (Synchronized with /version.json)
-window.STOREKU_BUILD_VERSION = '5.9.20';
+window.STOREKU_BUILD_VERSION = '6.4.0';
 
 // Background Auto-Reload Checker when user returns to tab
 (function initVersionWatcher() {
@@ -288,7 +282,9 @@ window.updateDigimestThemeUI = function() {
   const desktopIcon = document.getElementById('desktopThemeIcon');
   const desktopBtn = document.getElementById('desktopThemeToggleBtn');
   if (desktopIcon) {
-    desktopIcon.textContent = isLight ? '🌙' : '☀️';
+    desktopIcon.innerHTML = isLight
+      ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+      : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>';
   }
   if (desktopBtn) {
     const titleText = isLight

@@ -3,66 +3,78 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Privacy Policy - Digimest</title>
+  <title>Privacy Policy — Digimest</title>
+  <meta name="description" content="Digimest privacy policy detailing minimal checkout data collected without an account, browser local storage for My Orders, and QRIS/USDT security practices.">
+  <link rel="canonical" href="https://digimest.tech/en/privacy">
+  <link rel="alternate" hreflang="id" href="https://digimest.tech/privacy">
+  <link rel="alternate" hreflang="en" href="https://digimest.tech/en/privacy">
   <link rel="icon" type="image/png" href="/logo/digimest_icon.png">
   <link rel="apple-touch-icon" href="/logo/digimest_icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=5.9.20">
-  <script src="/js/api-config.js?v=5.9.20"></script>
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <link rel="stylesheet" href="/css/storefront.css?v=6.4.0">
+  <script src="/js/api-config.js?v=6.4.0"></script>
 </head>
 <body>
 
-  <!-- Top Navbar -->
+  <!-- Top Navigation Bar -->
   <header class="navbar">
     <div class="nav-container">
       <a href="/en/" class="logo-wrap" title="Digimest - Home">
-        <img src="/logo/digimest.png" alt="Digimest" class="logo-navbar-img">
+        <img src="/logo/digimest.png" alt="Digimest" class="logo-navbar-img logo-img-dark">
+        <img src="/logo/digimest_dark.png" alt="Digimest" class="logo-navbar-img logo-img-light">
       </a>
-      <div class="nav-actions">
+
+      <nav class="nav-actions" aria-label="Main Navigation">
         <a href="/en/" class="btn-nav nav-desktop-item">
-          <span class="nav-text-desktop">← Store Catalog</span>
+          <span>Catalog</span>
         </a>
-        <button id="btnOpenHistory" class="btn-nav nav-desktop-item">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <a href="/en/claim" class="btn-nav nav-desktop-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="8" y1="13" x2="16" y2="13"></line>
+            <line x1="8" y1="17" x2="13" y2="17"></line>
+          </svg>
+          <span>Track Order</span>
+        </a>
+        <button type="button" id="btnOpenHistory" class="btn-nav nav-desktop-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="10"></circle>
             <polyline points="12 6 12 12 16 14"></polyline>
           </svg>
-          <span class="nav-text-desktop">My Orders</span>
+          <span>My Orders</span>
           <span id="historyBadge" class="badge-counter" style="display:none;">0</span>
         </button>
-        <a href="/en/claim" class="btn-nav nav-desktop-item">
-          <span class="nav-text-desktop">Get Product</span>
-        </a>
 
-        <!-- Currency Dropdown (Desktop Only) -->
+        <!-- Currency Dropdown (Desktop) -->
         <div class="currency-dropdown-wrap nav-desktop-item">
           <button type="button" class="currency-btn" id="currencyDropdownBtn" aria-label="Select Currency">
             <span class="currency-symbol-icon">$</span>
             <span class="currency-code" id="desktopCurrencyCode">USD</span>
-            <span class="currency-arrow">▾</span>
+            <span class="currency-arrow" aria-hidden="true">▾</span>
           </button>
           <div class="currency-menu" id="currencyMenu">
-            <button type="button" class="currency-item active" data-currency="USD">
-              <span class="currency-item-symbol">$</span>
-              <span class="currency-item-name">USD (Dollar)</span>
-              <span class="currency-check">✓</span>
-            </button>
             <button type="button" class="currency-item" data-currency="IDR">
               <span class="currency-item-symbol">Rp</span>
               <span class="currency-item-name">IDR (Rupiah)</span>
               <span class="currency-check" style="visibility: hidden;">✓</span>
             </button>
+            <button type="button" class="currency-item active" data-currency="USD">
+              <span class="currency-item-symbol">$</span>
+              <span class="currency-item-name">USD (Dollar)</span>
+              <span class="currency-check">✓</span>
+            </button>
           </div>
         </div>
 
-        <!-- Language Dropdown (Desktop & Mobile) -->
+        <!-- Language Dropdown -->
         <div class="lang-dropdown-wrap">
           <button type="button" class="lang-btn" id="langDropdownBtn" aria-label="Select Language">
             <svg class="svg-flag" viewBox="0 0 60 40" aria-hidden="true"><rect width="60" height="40" fill="#012169"/><path d="M0 0L60 40M60 0L0 40" stroke="#ffffff" stroke-width="8"/><path d="M0 0L60 40M60 0L0 40" stroke="#c8102e" stroke-width="3.5"/><path d="M30 0V40M0 20H60" stroke="#ffffff" stroke-width="12"/><path d="M30 0V40M0 20H60" stroke="#c8102e" stroke-width="7"/></svg>
             <span class="lang-code">EN</span>
-            <span class="lang-arrow">▾</span>
+            <span class="lang-arrow" aria-hidden="true">▾</span>
           </button>
           <div class="lang-menu" id="langMenu">
             <button type="button" class="lang-item" data-lang="id">
@@ -78,66 +90,96 @@
           </div>
         </div>
 
-        <!-- Desktop Theme Direct Toggle Button (Single Click) -->
-        <button type="button" class="theme-toggle-btn nav-desktop-item" id="desktopThemeToggleBtn" aria-label="Toggle Theme (Light / Dark)" title="Toggle Theme" onclick="window.toggleDigimestTheme()">
-          <span class="theme-toggle-icon" id="desktopThemeIcon">☀️</span>
+        <!-- Desktop Theme Toggle -->
+        <button type="button" class="theme-toggle-btn nav-desktop-item" id="desktopThemeToggleBtn" aria-label="Switch to Light Mode" title="Switch to Light Mode" onclick="window.toggleDigimestTheme()">
+          <span class="theme-toggle-icon" id="desktopThemeIcon">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+          </span>
         </button>
 
-        <!-- Mobile Animated Hamburger Button -->
+        <!-- Mobile Hamburger -->
         <button type="button" class="nav-hamburger-btn" id="navHamburgerBtn" aria-label="Open Menu">
           <span class="hamburger-line line-1"></span>
           <span class="hamburger-line line-2"></span>
           <span class="hamburger-line line-3"></span>
           <span id="hamburgerHistoryBadge" class="hamburger-badge-dot history-badge-count" style="display:none;"></span>
         </button>
-      </div>
+      </nav>
     </div>
   </header>
 
-  <!-- Mobile Slide-Over Glass Navigation Drawer -->
+  <!-- Mobile Slide-Over Drawer -->
   <div class="mobile-drawer-overlay" id="mobileDrawerOverlay">
-    <div class="mobile-drawer-panel" id="mobileDrawerPanel">
+    <div class="mobile-drawer-panel" id="mobileDrawerPanel" role="dialog" aria-modal="true" aria-label="Navigation Menu">
       <div class="drawer-header">
-        <a href="/en/" class="drawer-logo-wrap">
-          <img src="/logo/digimest.png" alt="Digimest" style="height: 28px; width: auto; object-fit: contain;">
+        <a href="/en/" class="logo-wrap">
+          <img src="/logo/digimest.png" alt="Digimest" class="drawer-logo-img logo-img-dark">
+          <img src="/logo/digimest_dark.png" alt="Digimest" class="drawer-logo-img logo-img-light">
         </a>
-        <button type="button" class="drawer-close-btn" id="drawerCloseBtn" aria-label="Close Menu">
-          ✕
-        </button>
+        <button type="button" class="drawer-close-btn" id="drawerCloseBtn" aria-label="Close Menu">✕</button>
       </div>
 
       <div class="drawer-content">
         <div class="drawer-nav-group">
-          <div class="drawer-group-label">Main Navigation</div>
+          <div class="drawer-group-label">Navigation</div>
           <a href="/en/" class="drawer-nav-item">
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 01-8 0"></path></svg></span>
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+            </span>
             <span class="drawer-item-text">Product Catalog</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </a>
           <a href="/en/claim" class="drawer-nav-item">
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0110 0v4"></path></svg></span>
-            <span class="drawer-item-text">Get Product</span>
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line></svg>
+            </span>
+            <span class="drawer-item-text">Track Order</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </a>
           <button type="button" class="drawer-nav-item" id="drawerOpenHistoryBtn">
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></span>
-            <span class="drawer-item-text">My Order History</span>
-            <span id="drawerHistoryBadge" class="badge-counter history-badge-count" style="display:none; margin-left: auto;">0</span>
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            </span>
+            <span class="drawer-item-text">My Orders</span>
+            <span id="drawerHistoryBadge" class="badge-counter history-badge-count" style="display:none;">0</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </button>
+          <a href="/en/how-to-buy" class="drawer-nav-item">
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+            </span>
+            <span class="drawer-item-text">How to Buy</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </a>
+          <a href="/en/warranty" class="drawer-nav-item">
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            </span>
+            <span class="drawer-item-text">Warranty &amp; Guarantee</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </a>
         </div>
 
         <div class="drawer-nav-group">
           <div class="drawer-group-label">Customer Support</div>
           <a href="#" target="_blank" rel="noopener noreferrer" class="drawer-nav-item" data-support-wa>
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg></span>
-            <span class="drawer-item-text">WhatsApp CS Chat</span>
+            <span class="drawer-item-icon brand-wa" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
+            </span>
+            <span class="drawer-item-text">WhatsApp Support</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </a>
           <a href="#" target="_blank" rel="noopener noreferrer" class="drawer-nav-item" data-support-telegram>
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg></span>
-            <span class="drawer-item-text">Telegram CS Chat</span>
+            <span class="drawer-item-icon brand-tg" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
+            </span>
+            <span class="drawer-item-text">Telegram Support</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </a>
         </div>
 
         <div class="drawer-nav-group">
-          <div class="drawer-group-label">Language Selection</div>
+          <div class="drawer-group-label">Language</div>
           <div class="drawer-lang-grid">
             <button type="button" class="drawer-lang-btn" data-lang="id">
               <span class="drawer-lang-left">
@@ -157,39 +199,43 @@
         </div>
 
         <div class="drawer-nav-group">
-          <div class="drawer-group-label">Currency / Mata Uang</div>
+          <div class="drawer-group-label">Currency</div>
           <div class="drawer-currency-grid">
-            <button type="button" class="drawer-currency-btn active" data-currency="USD">
-              <span class="drawer-currency-left">
-                <span class="currency-symbol-badge">$</span>
-                <span>USD (Dollar)</span>
-              </span>
-              <span class="currency-check">✓</span>
-            </button>
             <button type="button" class="drawer-currency-btn" data-currency="IDR">
               <span class="drawer-currency-left">
                 <span class="currency-symbol-badge">Rp</span>
-                <span>IDR (Rupiah)</span>
+                <span>IDR</span>
               </span>
               <span class="currency-check" style="visibility: hidden;">✓</span>
+            </button>
+            <button type="button" class="drawer-currency-btn active" data-currency="USD">
+              <span class="drawer-currency-left">
+                <span class="currency-symbol-badge">$</span>
+                <span>USD</span>
+              </span>
+              <span class="currency-check">✓</span>
             </button>
           </div>
         </div>
 
         <div class="drawer-nav-group">
-          <div class="drawer-group-label">Theme Appearance</div>
+          <div class="drawer-group-label">Theme</div>
           <div class="drawer-theme-grid">
             <button type="button" class="drawer-theme-btn active" data-theme-val="dark" onclick="window.setDigimestTheme('dark')">
               <span class="drawer-theme-left">
-                <span class="theme-symbol-badge">🌙</span>
-                <span>Dark Mode</span>
+                <span class="theme-symbol-badge" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                </span>
+                <span>Dark</span>
               </span>
               <span class="theme-check">✓</span>
             </button>
             <button type="button" class="drawer-theme-btn" data-theme-val="light" onclick="window.setDigimestTheme('light')">
               <span class="drawer-theme-left">
-                <span class="theme-symbol-badge">☀️</span>
-                <span>Light Mode</span>
+                <span class="theme-symbol-badge" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2"/></svg>
+                </span>
+                <span>Light</span>
               </span>
               <span class="theme-check" style="visibility: hidden;">✓</span>
             </button>
@@ -198,134 +244,186 @@
       </div>
 
       <div class="drawer-footer">
-        <div>&copy; 2026 Digimest. 24/7 Digital Licenses.</div>
+        <div>&copy; 2026 Digimest.</div>
       </div>
     </div>
   </div>
 
   <main class="info-container">
-    <div class="info-header">
-      <div class="info-badge">Data Protection</div>
+    <nav class="info-breadcrumb" aria-label="Breadcrumb">
+      <a href="/en/">Catalog</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Privacy Policy</span>
+    </nav>
+
+    <header class="info-header">
       <h1>Privacy Policy</h1>
-      <p>Digimest respects and safeguards your personal privacy. Learn how we handle your information securely and transparently.</p>
-    </div>
-
-    <div class="info-card">
-      <h2>1. Information We Collect</h2>
-      <p>
-        Digimest operates on a minimalist privacy philosophy: we do not require account sign-ups and only collect the minimal details strictly necessary to process your transaction:
+      <p class="info-lead">
+        Digimest limits data collection strictly to the information needed to verify payments, deliver digital credentials, and handle warranty claims.
       </p>
-      <ul>
-        <li><strong>Email Address:</strong> Used solely to deliver order invoices, backup product keys, and customer support claim verifications.</li>
-        <li><strong>Transaction Data:</strong> Payment amount, payment timestamp, and transaction status transmitted from certified payment gateways.</li>
-        <li><strong>Device Local Storage:</strong> Transaction records are stored directly within your local browser for the <em>"My Orders"</em> history feature without ever being shared with third parties.</li>
-      </ul>
-    </div>
+    </header>
 
-    <div class="info-card">
-      <h2>2. Data Usage & Confidentiality</h2>
-      <p>Information collected is used strictly for:</p>
-      <ul>
-        <li>Processing and delivering your purchased digital software licenses.</li>
-        <li>Sending official email transaction receipts and product setup instructions.</li>
-        <li>Verifying warranty eligibility and providing technical support upon request.</li>
-      </ul>
-      <p>
-        <strong>We never sell, rent, or distribute your email address or personal details to any advertisers or third-party brokers.</strong>
-      </p>
-    </div>
-
-    <div class="info-card">
-      <h2>3. Payment & Financial Security</h2>
-      <p>
-        All financial payments at Digimest are processed through certified QRIS payment gateways adhering to PCI-DSS security standards and 256-bit TLS/SSL encryption. Digimest never accesses, stores, or records sensitive banking credentials (such as PINs, CVVs, or bank login passwords).
-      </p>
-      <div class="info-highlight-box">
-        <h3>Privacy Inquiries & Data Rights</h3>
-        <p>If you have any questions regarding our privacy practices or wish to request the deletion of your order records, please contact our team via WhatsApp: <a href="#" target="_blank" rel="noopener noreferrer" style="color: #38bdf8; font-weight: bold; text-decoration: underline;" data-tele-cs>WhatsApp CS</a>.</p>
+    <section class="info-section">
+      <div class="info-section-head">
+        <span class="info-sec-num">01</span>
+        <h2>Information We Collect</h2>
       </div>
-    </div>
+      <p>Because Digimest checks out without member accounts, checkout only gathers the essentials below:</p>
+      <ul class="info-list">
+        <li><strong>Email Address:</strong> Used to deliver invoice confirmations, backup product keys or account details, and customer support verification.</li>
+        <li><strong>WhatsApp / Telegram Contact (Optional):</strong> Collected only if provided by the buyer so support can coordinate manual fulfillment or resolve order questions.</li>
+        <li><strong>Transaction &amp; Review Data:</strong> Invoice number, selected product, payment method and gateway verification status, timestamps, optional voucher code, and any verified buyer review you choose to submit after order completion.</li>
+        <li><strong>Browser Local Storage:</strong> Stores your <strong>My Orders</strong> list alongside your theme, language, and currency preferences strictly inside your own device browser.</li>
+      </ul>
+    </section>
+
+    <section class="info-section">
+      <div class="info-section-head">
+        <span class="info-sec-num">02</span>
+        <h2>How We Use &amp; Protect Data</h2>
+      </div>
+      <p>Collected transaction data is used solely for operating storefront fulfillment and support:</p>
+      <ul class="info-list">
+        <li>Generating invoices and matching incoming payments across supported gateways.</li>
+        <li>Delivering order confirmation emails, access codes, and product setup instructions.</li>
+        <li>Verifying order eligibility when handling warranty claims or customer support requests.</li>
+      </ul>
+      <p>
+        <strong>Digimest never sells, rents, or distributes buyer email addresses or contact details to advertisers or third-party brokers.</strong>
+      </p>
+    </section>
+
+    <section class="info-section">
+      <div class="info-section-head">
+        <span class="info-sec-num">03</span>
+        <h2>Payment Security &amp; Credentials</h2>
+      </div>
+      <p>
+        Storefront sessions use encrypted HTTPS/TLS connections, and payment confirmation runs directly through QRIS, Binance Pay, and USDT BEP-20 gateway validators.
+      </p>
+      <p>
+        Digimest never asks for, accesses, or stores banking PINs, mobile banking passwords, private crypto wallet keys, or recovery seed phrases.
+      </p>
+    </section>
+
+    <aside class="info-callout">
+      <h2>Privacy Inquiries &amp; Data Deletion</h2>
+      <p>
+        If you have questions about how data is handled or wish to request removal of order email records, please reach out to Customer Support with your invoice number.
+      </p>
+      <div class="info-callout-actions">
+        <a href="#" target="_blank" rel="noopener noreferrer" class="info-callout-btn" data-tele-cs>Contact Support</a>
+      </div>
+    </aside>
   </main>
 
-  <!-- Drawer / Modal My Order History (LocalStorage) -->
+  <!-- Order History Modal -->
   <div class="modal-overlay" id="historyModal">
-    <div class="modal-card" style="max-width: 620px;">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
       <div class="modal-header">
-        <h3 class="modal-title">My Order History</h3>
-        <button class="modal-close" id="closeHistoryBtn">&times;</button>
+        <h3 id="historyModalTitle" class="modal-title">My Order History</h3>
+        <button type="button" class="modal-close" id="closeHistoryBtn" aria-label="Close Order History">&times;</button>
       </div>
-      <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
-        Your order history is securely stored in this browser without requiring an account. You can access or re-claim your licenses anytime.
-      </div>
-      <div id="historyListContainer" style="display: flex; flex-direction: column; gap: 0.75rem; max-height: 400px; overflow-y: auto;">
-        <!-- Injected via JavaScript -->
-      </div>
+      <p class="modal-subtitle-note">
+        Your order history is stored locally in this browser with no account required. Reopen payment or view delivered keys anytime.
+      </p>
+      <div id="historyListContainer" class="history-list-scroll"></div>
     </div>
   </div>
 
-  <!-- Site Footer -->
+  <!-- Editorial Footer -->
   <footer class="site-footer">
     <div class="footer-container">
       <div class="footer-streamlined-grid">
+        <div class="footer-col-brand">
+          <a href="/en/" class="footer-brand-link" title="Digimest - Home">
+            <img src="/logo/digimest.png" alt="Digimest" class="footer-logo-img logo-img-dark">
+            <img src="/logo/digimest_dark.png" alt="Digimest" class="footer-logo-img logo-img-light">
+          </a>
+          <p class="footer-brand-desc">Digital software licenses, AI tools, VPNs, and accounts with instant guest checkout.</p>
+          <div class="footer-rails-tray" aria-label="Payment Methods: QRIS, Binance Pay, USDT">
+            <img src="/logo/kris.png" alt="QRIS" class="rail-logo-img">
+            <img src="/logo/binence.png" alt="Binance Pay" class="rail-logo-img">
+            <span class="rail-logo-usdt-wrap">
+              <img src="/logo/usdt.png" alt="USDT" class="rail-logo-img">
+              <span>USDT</span>
+            </span>
+          </div>
+        </div>
         <div class="footer-col-links">
-          <h5>Store Navigation</h5>
+          <h3>Store Navigation</h3>
           <div class="footer-nav-links">
             <a href="/en/">Catalog</a>
-            <a href="/en/claim">Get Product</a>
+            <a href="/en/claim">Track Order</a>
             <a href="/en/how-to-buy">How to Buy</a>
-            <a href="/en/warranty">Warranty Terms</a>
-            <a href="/en/privacy">Privacy Policy</a>
+            <a href="/en/warranty">Warranty &amp; Guarantee</a>
+            <a href="/en/privacy" aria-current="page">Privacy Policy</a>
             <a href="/en/terms">Terms of Service</a>
             <a href="/en/about">About Us</a>
           </div>
         </div>
 
         <div class="footer-col-action">
-          <h5>Support &amp; Social</h5>
-          <a href="#" target="_blank" rel="noopener noreferrer" class="footer-reseller-card" data-support-reseller data-tele-reseller>
-            <div class="reseller-badge-mini">SPECIAL RATES</div>
-            <div class="reseller-title">Join Reseller</div>
-            <div class="reseller-sub" data-support-reseller-sub>Get wholesale rates and dedicated support ➔</div>
-          </a>
-          <div class="footer-help-panel" data-support-panel>
-            <div class="footer-help-head">
-              <span class="footer-help-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2" y="13" width="4" height="6" rx="2"/><rect x="18" y="13" width="4" height="6" rx="2"/><path d="M18 19a3 3 0 0 1-3 3h-2"/></svg>
+          <h3>Support &amp; Social</h3>
+          <div class="footer-support-stack">
+            <a href="#" target="_blank" rel="noopener noreferrer" class="footer-reseller-card" data-support-reseller data-tele-reseller>
+              <span class="footer-reseller-copy">
+                <span class="reseller-title">Join Reseller</span>
+                <span class="reseller-sub" data-support-reseller-sub>Access wholesale pricing for resellers</span>
               </span>
-              <span class="footer-help-copy">
-                <span class="footer-help-kicker">CUSTOMER SUPPORT</span>
-                <span class="footer-help-title">Help CS</span>
-                <span class="footer-help-sub" data-support-help-sub>WhatsApp &amp; Telegram • Fast response 24/7</span>
+              <span class="footer-channel-arrow" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
               </span>
-            </div>
-            <div class="footer-help-channels">
-              <a href="#" target="_blank" rel="noopener noreferrer" class="footer-channel footer-channel-wa" data-support-wa>
-                <span class="footer-channel-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg></span>
-                <span class="footer-channel-copy">
-                  <span class="footer-channel-label">WhatsApp</span>
-                  <span class="footer-channel-value" data-support-wa-value>WhatsApp CS</span>
+            </a>
+
+            <div class="footer-help-panel" data-support-panel>
+              <div class="footer-help-head">
+                <span class="footer-help-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2" y="13" width="4" height="6" rx="2"/><rect x="18" y="13" width="4" height="6" rx="2"/><path d="M18 19a3 3 0 0 1-3 3h-2"/></svg>
                 </span>
-                                <span class="footer-channel-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></span>
-              </a>
-              <a href="#" target="_blank" rel="noopener noreferrer" class="footer-channel footer-channel-tg" data-support-telegram>
-                <span class="footer-channel-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg></span>
-                <span class="footer-channel-copy">
-                  <span class="footer-channel-label">Telegram</span>
-                  <span class="footer-channel-value" data-support-telegram-value>Telegram CS</span>
+                <span class="footer-help-copy">
+                  <span class="footer-help-title">Help CS</span>
+                  <span class="footer-help-sub" data-support-help-sub>Direct support via WhatsApp or Telegram</span>
                 </span>
-                                <span class="footer-channel-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></span>
-              </a>
+              </div>
+              <div class="footer-help-channels">
+                <a href="#" target="_blank" rel="noopener noreferrer" class="footer-channel footer-channel-wa" data-support-wa>
+                  <span class="footer-channel-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path fill="currentColor" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
+                  </span>
+                  <span class="footer-channel-copy">
+                    <span class="footer-channel-label">WhatsApp</span>
+                    <span class="footer-channel-value" data-support-wa-value>WhatsApp CS</span>
+                  </span>
+                  <span class="footer-channel-arrow" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+                  </span>
+                </a>
+                <a href="#" target="_blank" rel="noopener noreferrer" class="footer-channel footer-channel-tg" data-support-telegram>
+                  <span class="footer-channel-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path fill="currentColor" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
+                  </span>
+                  <span class="footer-channel-copy">
+                    <span class="footer-channel-label">Telegram</span>
+                    <span class="footer-channel-value" data-support-telegram-value>Telegram CS</span>
+                  </span>
+                  <span class="footer-channel-arrow" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+                  </span>
+                </a>
+              </div>
             </div>
-          </div>
-          <div class="footer-social-block">
-            <span class="footer-social-title">Follow Us</span>
-            <div class="footer-social-icons">
-              <a href="#" target="_blank" rel="noopener noreferrer" class="footer-social-btn social-tiktok" data-social="tiktok" title="TikTok" aria-label="TikTok">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/></svg>
-              </a>
-              <a href="#" target="_blank" rel="noopener noreferrer" class="footer-social-btn social-threads" data-social="threads" title="Threads" aria-label="Threads">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.186 24h-.007c-3.581-.024-6.334-1.205-8.184-3.509C2.35 18.44 1.5 15.586 1.472 12.01v-.017c.03-3.579.879-6.43 2.525-8.482C5.845 1.205 8.6.024 12.18 0h.014c2.746.02 5.043.725 6.826 2.098 1.677 1.29 2.858 3.13 3.509 5.467l-2.04.569c-1.104-3.96-3.898-5.984-8.304-6.015-2.91.022-5.11.936-6.54 2.717C4.307 6.504 3.616 8.914 3.589 12c.027 3.086.718 5.496 2.057 7.164 1.43 1.783 3.631 2.698 6.54 2.717 2.623-.02 4.358-.631 5.8-2.045 1.647-1.613 1.618-3.593 1.09-4.798-.31-.71-.873-1.3-1.634-1.75-.192 1.352-.622 2.446-1.284 3.272-.886 1.102-2.14 1.704-3.73 1.79-1.202.065-2.361-.218-3.259-.801-1.063-.689-1.685-1.74-1.752-2.964-.065-1.19.408-2.285 1.33-3.082.88-.76 2.119-1.207 3.583-1.291a13.853 13.853 0 0 1 3.02.142c-.126-.742-.375-1.332-.75-1.757-.513-.586-1.308-.883-2.359-.89h-.029c-.844 0-1.992.232-2.721 1.32L7.734 7.847c.98-1.454 2.568-2.256 4.478-2.256h.044c3.194.02 5.097 1.975 5.287 5.388.108.046.216.094.321.142 1.49.7 2.58 1.761 3.154 3.07.797 1.82.871 4.79-1.548 7.158-1.85 1.81-4.094 2.628-7.277 2.65Zm1.003-11.69c-.242 0-.487.007-.739.021-1.836.103-2.98.946-2.916 2.143.067 1.256 1.452 1.839 2.784 1.767 1.224-.065 2.818-.543 3.086-3.71a10.5 10.5 0 0 0-2.215-.221z"/></svg>
-              </a>
+
+            <div class="footer-social-block">
+              <span class="footer-social-title">Follow Us</span>
+              <div class="footer-social-icons">
+                <a href="#" target="_blank" rel="noopener noreferrer" class="footer-social-btn social-tiktok" data-social="tiktok" title="TikTok" aria-label="TikTok">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/></svg>
+                </a>
+                <a href="#" target="_blank" rel="noopener noreferrer" class="footer-social-btn social-threads" data-social="threads" title="Threads" aria-label="Threads">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.186 24h-.007c-3.581-.024-6.334-1.205-8.184-3.509C2.35 18.44 1.5 15.586 1.472 12.01v-.017c.03-3.579.879-6.43 2.525-8.482C5.845 1.205 8.6.024 12.18 0h.014c2.746.02 5.043.725 6.826 2.098 1.677 1.29 2.858 3.13 3.509 5.467l-2.04.569c-1.104-3.96-3.898-5.984-8.304-6.015-2.91.022-5.11.936-6.54 2.717C4.307 6.504 3.616 8.914 3.589 12c.027 3.086.718 5.496 2.057 7.164 1.43 1.783 3.631 2.698 6.54 2.717 2.623-.02 4.358-.631 5.8-2.045 1.647-1.613 1.618-3.593 1.09-4.798-.31-.71-.873-1.3-1.634-1.75-.192 1.352-.622 2.446-1.284 3.272-.886 1.102-2.14 1.704-3.73 1.79-1.202.065-2.361-.218-3.259-.801-1.063-.689-1.685-1.74-1.752-2.964-.065-1.19.408-2.285 1.33-3.082.88-.76 2.119-1.207 3.583-1.291a13.853 13.853 0 0 1 3.02.142c-.126-.742-.375-1.332-.75-1.757-.513-.586-1.308-.883-2.359-.89h-.029c-.844 0-1.992.232-2.721 1.32L7.734 7.847c.98-1.454 2.568-2.256 4.478-2.256h.044c3.194.02 5.097 1.975 5.287 5.388.108.046.216.094.321.142 1.49.7 2.58 1.761 3.154 3.07.797 1.82.871 4.79-1.548 7.158-1.85 1.81-4.094 2.628-7.277 2.65Zm1.003-11.69c-.242 0-.487.007-.739.021-1.836.103-2.98.946-2.916 2.143.067 1.256 1.452 1.839 2.784 1.767 1.224-.065 2.818-.543 3.086-3.71a10.5 10.5 0 0 0-2.215-.221z"/></svg>
+                </a>
+              </div>
             </div>
           </div>
         </div>
@@ -336,12 +434,19 @@
       </div>
     </div>
   </footer>
-  <div id="toast" class="toast-notice"></div>
 
-  <script src="/js/utils.js?v=5.9.20"></script>
-  <script src="/js/currency.js?v=5.9.20"></script>
-  <script src="/js/nav-mobile.js?v=5.9.20"></script>
-  <script src="/js/order-history.js?v=5.9.20"></script>
-  <script src="/js/support-links.js?v=5.9.21"></script>
+  <!-- Floating Help CS Button -->
+  <a href="#" target="_blank" rel="noopener noreferrer" class="floating-telegram-btn" title="Chat Help CS" data-tele-float aria-label="Help CS">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2" y="13" width="4" height="6" rx="2"/><rect x="18" y="13" width="4" height="6" rx="2"/><path d="M18 19a3 3 0 0 1-3 3h-2"/></svg>
+    <span>Help CS</span>
+  </a>
+
+  <div id="toast" class="toast-notice" role="status" aria-live="polite"></div>
+
+  <script src="/js/utils.js?v=6.4.0"></script>
+  <script src="/js/currency.js?v=6.4.0"></script>
+  <script src="/js/nav-mobile.js?v=6.4.0"></script>
+  <script src="/js/order-history.js?v=6.4.0"></script>
+  <script src="/js/support-links.js?v=6.4.0"></script>
 </body>
 </html>

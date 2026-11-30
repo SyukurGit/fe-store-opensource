@@ -3,39 +3,54 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Payment - Digimest</title>
+  <meta name="robots" content="noindex, nofollow">
+  <title>Order Payment — Digimest</title>
+  <link rel="canonical" href="https://digimest.tech/en/payment">
+  <link rel="alternate" hreflang="id" href="https://digimest.tech/payment">
+  <link rel="alternate" hreflang="en" href="https://digimest.tech/en/payment">
   <link rel="icon" type="image/png" href="/logo/digimest_icon.png">
   <link rel="apple-touch-icon" href="/logo/digimest_icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=5.9.20">
-  <script src="/js/api-config.js?v=5.9.20"></script>
+  <link rel="stylesheet" href="/css/storefront.css?v=6.4.0">
+  <script src="/js/api-config.js?v=6.4.0"></script>
 </head>
 <body>
 
-  <!-- Top Navbar -->
+  <!-- Top Navigation Bar -->
   <header class="navbar">
     <div class="nav-container">
       <a href="/en/" class="logo-wrap" title="Digimest - Home">
-        <img src="/logo/digimest.png" alt="Digimest" class="logo-navbar-img">
+        <img src="/logo/digimest.png" alt="Digimest" class="logo-navbar-img logo-img-dark">
+        <img src="/logo/digimest_dark.png" alt="Digimest" class="logo-navbar-img logo-img-light">
       </a>
-      <div class="nav-actions">
-        <a href="/en/" class="btn-nav">
-          <span class="nav-text-desktop">← Back to Store</span>
-          <span class="nav-text-mobile">← Store</span>
-        </a>
-        <a href="/en/claim" class="btn-nav">
-          <span class="nav-text-desktop">Get Product</span>
-          <span class="nav-text-mobile">Get</span>
-        </a>
 
-        <!-- Currency Dropdown (Desktop Only) -->
+      <nav class="nav-actions" aria-label="Main Navigation">
+        <a href="/en/" class="btn-nav nav-desktop-item">
+          <span>Catalog</span>
+        </a>
+        <a href="/en/claim" class="btn-nav nav-desktop-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="8" y1="13" x2="16" y2="13"></line>
+            <line x1="8" y1="17" x2="13" y2="17"></line>
+          </svg>
+          <span>Track Order</span>
+        </a>
+        <button type="button" id="btnOpenHistory" class="btn-nav nav-desktop-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+          <span>My Orders</span>
+          <span id="historyBadge" class="badge-counter" style="display:none;">0</span>
+        </button>
+
+        <!-- Currency Dropdown (Desktop) -->
         <div class="currency-dropdown-wrap nav-desktop-item">
           <button type="button" class="currency-btn" id="currencyDropdownBtn" aria-label="Select Currency">
             <span class="currency-symbol-icon">$</span>
             <span class="currency-code" id="desktopCurrencyCode">USD</span>
-            <span class="currency-arrow">▾</span>
+            <span class="currency-arrow" aria-hidden="true">▾</span>
           </button>
           <div class="currency-menu" id="currencyMenu">
             <button type="button" class="currency-item" data-currency="IDR">
@@ -56,7 +71,7 @@
           <button type="button" class="lang-btn" id="langDropdownBtn" aria-label="Select Language">
             <svg class="svg-flag" viewBox="0 0 60 40" aria-hidden="true"><rect width="60" height="40" fill="#012169"/><path d="M0 0L60 40M60 0L0 40" stroke="#ffffff" stroke-width="8"/><path d="M0 0L60 40M60 0L0 40" stroke="#c8102e" stroke-width="3.5"/><path d="M30 0V40M0 20H60" stroke="#ffffff" stroke-width="12"/><path d="M30 0V40M0 20H60" stroke="#c8102e" stroke-width="7"/></svg>
             <span class="lang-code">EN</span>
-            <span class="lang-arrow">▾</span>
+            <span class="lang-arrow" aria-hidden="true">▾</span>
           </button>
           <div class="lang-menu" id="langMenu">
             <button type="button" class="lang-item" data-lang="id">
@@ -72,62 +87,91 @@
           </div>
         </div>
 
-        <!-- Theme Direct Toggle Button (Single Click) -->
-        <button type="button" class="theme-toggle-btn" id="desktopThemeToggleBtn" aria-label="Toggle Theme (Light / Dark)" title="Toggle Theme" onclick="window.toggleDigimestTheme()">
-          <span class="theme-toggle-icon" id="desktopThemeIcon">☀️</span>
+        <!-- Desktop Theme Toggle -->
+        <button type="button" class="theme-toggle-btn nav-desktop-item" id="desktopThemeToggleBtn" aria-label="Switch to Light Mode" title="Switch to Light Mode" onclick="window.toggleDigimestTheme()">
+          <span class="theme-toggle-icon" id="desktopThemeIcon">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+          </span>
         </button>
 
-        <!-- Mobile Animated Hamburger Button -->
+        <!-- Mobile Hamburger -->
         <button type="button" class="nav-hamburger-btn" id="navHamburgerBtn" aria-label="Open Menu">
           <span class="hamburger-line line-1"></span>
           <span class="hamburger-line line-2"></span>
           <span class="hamburger-line line-3"></span>
           <span id="hamburgerHistoryBadge" class="hamburger-badge-dot history-badge-count" style="display:none;"></span>
         </button>
-      </div>
+      </nav>
     </div>
   </header>
 
-  
-  <!-- Mobile Slide-Over Glass Navigation Drawer -->
+  <!-- Mobile Slide-Over Drawer -->
   <div class="mobile-drawer-overlay" id="mobileDrawerOverlay">
-    <div class="mobile-drawer-panel" id="mobileDrawerPanel">
+    <div class="mobile-drawer-panel" id="mobileDrawerPanel" role="dialog" aria-modal="true" aria-label="Navigation Menu">
       <div class="drawer-header">
-        <a href="/en/" class="drawer-logo-wrap">
-          <img src="/logo/digimest.png" alt="Digimest" style="height: 28px; width: auto; object-fit: contain;">
+        <a href="/en/" class="logo-wrap">
+          <img src="/logo/digimest.png" alt="Digimest" class="drawer-logo-img logo-img-dark">
+          <img src="/logo/digimest_dark.png" alt="Digimest" class="drawer-logo-img logo-img-light">
         </a>
-        <button type="button" class="drawer-close-btn" id="drawerCloseBtn" aria-label="Close Menu">
-          ✕
-        </button>
+        <button type="button" class="drawer-close-btn" id="drawerCloseBtn" aria-label="Close Menu">✕</button>
       </div>
 
       <div class="drawer-content">
         <div class="drawer-nav-group">
-          <div class="drawer-group-label">Main Navigation</div>
+          <div class="drawer-group-label">Navigation</div>
           <a href="/en/" class="drawer-nav-item">
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 01-8 0"></path></svg></span>
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+            </span>
             <span class="drawer-item-text">Product Catalog</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </a>
           <a href="/en/claim" class="drawer-nav-item">
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0110 0v4"></path></svg></span>
-            <span class="drawer-item-text">Get Product</span>
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line></svg>
+            </span>
+            <span class="drawer-item-text">Track Order</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </a>
           <button type="button" class="drawer-nav-item" id="drawerOpenHistoryBtn">
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></span>
-            <span class="drawer-item-text">Order History</span>
-            <span id="drawerHistoryBadge" class="badge-counter history-badge-count" style="display:none; margin-left: auto;">0</span>
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            </span>
+            <span class="drawer-item-text">My Orders</span>
+            <span id="drawerHistoryBadge" class="badge-counter history-badge-count" style="display:none;">0</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </button>
+          <a href="/en/how-to-buy" class="drawer-nav-item">
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+            </span>
+            <span class="drawer-item-text">How to Buy</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </a>
+          <a href="/en/warranty" class="drawer-nav-item">
+            <span class="drawer-item-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            </span>
+            <span class="drawer-item-text">Warranty &amp; Guarantee</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </a>
         </div>
 
         <div class="drawer-nav-group">
           <div class="drawer-group-label">Customer Support</div>
           <a href="#" target="_blank" rel="noopener noreferrer" class="drawer-nav-item" data-support-wa>
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg></span>
-            <span class="drawer-item-text">WhatsApp CS Chat</span>
+            <span class="drawer-item-icon brand-wa" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
+            </span>
+            <span class="drawer-item-text">WhatsApp Support</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </a>
           <a href="#" target="_blank" rel="noopener noreferrer" class="drawer-nav-item" data-support-telegram>
-            <span class="drawer-item-icon"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg></span>
-            <span class="drawer-item-text">Telegram CS Chat</span>
+            <span class="drawer-item-icon brand-tg" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
+            </span>
+            <span class="drawer-item-text">Telegram Support</span>
+            <svg class="drawer-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
           </a>
         </div>
 
@@ -157,14 +201,14 @@
             <button type="button" class="drawer-currency-btn" data-currency="IDR">
               <span class="drawer-currency-left">
                 <span class="currency-symbol-badge">Rp</span>
-                <span>IDR (Rupiah)</span>
+                <span>IDR</span>
               </span>
               <span class="currency-check" style="visibility: hidden;">✓</span>
             </button>
             <button type="button" class="drawer-currency-btn active" data-currency="USD">
               <span class="drawer-currency-left">
                 <span class="currency-symbol-badge">$</span>
-                <span>USD (Dollar)</span>
+                <span>USD</span>
               </span>
               <span class="currency-check">✓</span>
             </button>
@@ -176,15 +220,19 @@
           <div class="drawer-theme-grid">
             <button type="button" class="drawer-theme-btn active" data-theme-val="dark" onclick="window.setDigimestTheme('dark')">
               <span class="drawer-theme-left">
-                <span class="theme-symbol-badge">🌙</span>
-                <span>Dark Mode</span>
+                <span class="theme-symbol-badge" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                </span>
+                <span>Dark</span>
               </span>
               <span class="theme-check">✓</span>
             </button>
             <button type="button" class="drawer-theme-btn" data-theme-val="light" onclick="window.setDigimestTheme('light')">
               <span class="drawer-theme-left">
-                <span class="theme-symbol-badge">☀️</span>
-                <span>Light Mode</span>
+                <span class="theme-symbol-badge" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2"/></svg>
+                </span>
+                <span>Light</span>
               </span>
               <span class="theme-check" style="visibility: hidden;">✓</span>
             </button>
@@ -193,15 +241,16 @@
       </div>
 
       <div class="drawer-footer">
-        <div>&copy; 2026 Digimest. Digital Licenses 24/7.</div>
+        <div>&copy; 2026 Digimest.</div>
       </div>
     </div>
   </div>
 
-  <div class="payment-container">
+  <main class="payment-container">
+    <h1 class="sr-only" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">Digimest Order Payment</h1>
     <div class="payment-card" id="paymentCard">
-      
-      <!-- Compact Top Meta Bar: Invoice, Email, Timer, and Status in ONE Row -->
+
+      <!-- Top Meta Bar -->
       <div class="payment-top-bar">
         <div class="payment-top-left">
           <div class="payment-top-inv-wrap">
@@ -209,25 +258,23 @@
             <span id="invDisplay" class="payment-meta-inv">...</span>
           </div>
           <div id="emailNotice" class="payment-top-email-wrap" style="display: none;">
-            <span>✉️</span>
             <span id="buyerEmailDisplay" class="payment-top-email-text"></span>
           </div>
         </div>
         <div class="payment-top-right">
           <div class="timer-box-inline">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-            <span class="payment-meta-label" style="font-size: 0.68rem;">Time Left:</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            <span class="payment-meta-label">Time Left:</span>
             <strong id="timerText" class="timer-val-inline">15:00</strong>
           </div>
-          <div id="statusBadgeDisplay" class="payment-meta-badge">
-            ⏳ Awaiting Payment
+          <div id="statusBadgeDisplay" class="payment-meta-badge status-pending">
+            Awaiting Payment
           </div>
         </div>
       </div>
 
-      <!-- Connection / status error banner -->
-      <div id="errorView" class="payment-error-banner" style="display: none;">
-        <div class="payment-error-icon">⚠️</div>
+      <!-- Connection Error Banner -->
+      <div id="errorView" class="payment-error-banner" style="display: none;" role="alert">
         <div class="payment-error-text">
           <strong>Payment server connection lost</strong>
           <p id="errorViewMessage">We could not reach the payment server. Your order is safe — check your connection and try again.</p>
@@ -235,64 +282,57 @@
         <button type="button" id="btnRetryStatus" class="btn-retry-status">Try Again</button>
       </div>
 
-      <!-- Pending State View -->
+      <!-- Pending Payment View -->
       <div id="pendingView">
-
         <div class="payment-split-grid">
-          <!-- LEFT COLUMN: VISUAL / QR CODE -->
+          <!-- Left Column: High-Contrast QR Tray -->
           <div class="payment-col-visual">
-            
-            <!-- 1. QRIS Visual -->
+
+            <!-- 1. QRIS -->
             <div id="qrisVisualBox" class="visual-gateway-pane">
-              <div class="payment-method-badge-pill pill-qris">
-                <span>🇮🇩</span> QRIS National Payment
-              </div>
+              <div class="payment-method-badge-pill">QRIS Indonesia (IDR)</div>
               <div class="qris-box">
-                <img id="qrisImage" alt="QRIS Loading..." class="qris-img">
+                <img id="qrisImage" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="QRIS Payment Barcode" class="qris-img">
               </div>
               <button type="button" id="btnDownloadQris" class="btn-download-qr">
-                📥 Download QR Code
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Download QRIS Image</span>
               </button>
               <div class="payment-scan-hint">
-                Scan via Shopee, BCA, GoPay, OVO, Dana, LinkAja, or M-Banking.
+                Scan using Indonesian mobile banking or domestic e-wallet apps.
               </div>
             </div>
 
-            <!-- 2. Binance Visual -->
+            <!-- 2. Binance Pay -->
             <div id="binanceVisualBox" class="visual-gateway-pane" style="display: none;">
-              <div class="payment-method-badge-pill pill-binance">
-                <span>⚡</span> Binance Pay (USDT)
-              </div>
+              <div class="payment-method-badge-pill">Binance Pay (USDT)</div>
               <div class="qris-box">
-                <img id="binanceQrCode" alt="Binance Pay QR Loading..." class="qris-img">
+                <img id="binanceQrCode" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Binance Pay QR Code" class="qris-img">
               </div>
               <div class="payment-scan-hint">
-                Open Binance App ➔ Scan icon at top right ➔ Confirm payment.
+                Open the Binance app, tap Scan, and confirm your exact transfer.
               </div>
             </div>
 
-            <!-- 3. USDT BEP-20 Visual -->
+            <!-- 3. USDT BEP-20 -->
             <div id="bep20VisualBox" class="visual-gateway-pane" style="display: none;">
-              <div class="payment-method-badge-pill pill-bep20">
-                <span>🟡</span> BNB Smart Chain (BEP-20)
-              </div>
+              <div class="payment-method-badge-pill">BNB Smart Chain (BEP-20)</div>
               <div class="qris-box">
-                <img id="bep20QrCode" alt="USDT BEP-20 QR Loading..." class="qris-img">
+                <img id="bep20QrCode" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="USDT BEP-20 Wallet QR Code" class="qris-img">
               </div>
               <div class="payment-scan-hint">
-                Scan via Binance, TrustWallet, MetaMask, OKX, Bybit, or Web3 App.
+                Transfer USDT on BNB Smart Chain (BEP-20) via Binance, Trust Wallet, MetaMask, OKX, or Bybit.
               </div>
             </div>
 
           </div>
 
-          <!-- RIGHT COLUMN: DETAILS & ACTIONS -->
+          <!-- Right Column: Transfer Amount & Status Controls -->
           <div class="payment-col-details">
-            
-            <!-- Product Snippet -->
+
             <div class="payment-product-snippet">
-              <div style="min-width: 0;">
-                <div class="payment-card-label" style="margin-bottom: 1px;">Your Order</div>
+              <div>
+                <div class="payment-card-label">Your Order</div>
                 <div class="payment-product-snippet-name" id="pendingProductName">Loading order details...</div>
               </div>
               <span class="payment-product-snippet-badge" id="pendingProductQty">1x</span>
@@ -303,252 +343,213 @@
               <div class="payment-unified-card">
                 <div class="unified-card-row">
                   <div class="unified-row-left">
-                    <span class="unified-row-label">Total Exact Amount to Pay</span>
+                    <span class="unified-row-label">Exact Amount to Pay</span>
                     <div class="unified-row-value">
                       <div id="totalAmountText" class="payment-amount-display">Rp 0</div>
                     </div>
                   </div>
-                  <button type="button" id="btnCopyQrisAmount" class="btn-copy-action">📋 Copy Amount</button>
+                  <button type="button" id="btnCopyQrisAmount" class="btn-copy-action">Copy Amount</button>
                 </div>
 
                 <div class="unified-card-divider"></div>
 
-                <div id="uniqueCodeNote" class="unified-card-footer-hint" style="background: rgba(245, 158, 11, 0.08); border-left: 3px solid #fbbf24; border-radius: 4px; padding: 5px 8px; color: #fcd34d;">
-                  ⚠️ Includes 3-digit unique code. <strong>Do not round transfer</strong> for automatic instant verification!
+                <div id="uniqueCodeNote" class="unified-notice-warn">
+                  <strong>Includes a 3-digit verification code.</strong> Transfer the exact amount shown above without rounding so your payment confirms automatically.
                 </div>
 
-                <div class="unified-sub-meta" style="font-size: 0.74rem; color: #94a3b8; line-height: 1.4;">
-                  💡 Open your M-Banking/E-Wallet app ➔ Scan barcode on the left ➔ License is fulfilled instantly.
+                <div class="unified-card-footer-hint">
+                  Scan the QR code in your Indonesian banking or e-wallet app, then wait for automatic confirmation.
                 </div>
               </div>
             </div>
 
-            <!-- 2. Binance Pay Details (Unified Nominal & Pay ID) -->
+            <!-- 2. Binance Pay Details -->
             <div id="binancePendingContainer" style="display: none; flex-direction: column;">
               <div class="payment-unified-card">
-                
-                <!-- Nominal -->
                 <div class="unified-card-row">
                   <div class="unified-row-left">
                     <span class="unified-row-label">Exact Transfer Amount</span>
                     <div class="unified-row-value">
-                      <span id="cryptoAmountDisplay" class="payment-amount-display" style="color: #F3BA2F;">0.000</span>
+                      <span id="cryptoAmountDisplay" class="payment-amount-display">0.000</span>
                       <span id="cryptoCurrencyDisplay" class="payment-currency-tag">USDT</span>
                     </div>
                   </div>
-                  <button type="button" id="btnCopyCryptoAmount" class="btn-copy-action">📋 Copy Amount</button>
+                  <button type="button" id="btnCopyCryptoAmount" class="btn-copy-action">Copy Amount</button>
                 </div>
 
                 <div class="unified-card-divider"></div>
 
-                <!-- Pay ID -->
                 <div class="unified-card-row">
-                  <div class="unified-row-left" style="min-width: 0;">
+                  <div class="unified-row-left">
                     <span class="unified-row-label">Recipient Binance Pay ID</span>
-                    <div class="unified-address-inline">
-                      <span id="binancePayIdDisplay" class="unified-id-text">-</span>
-                    </div>
+                    <div class="unified-id-text" id="binancePayIdDisplay">-</div>
                     <div class="unified-sub-meta">
-                      <span style="color: #94a3b8;">Account Name:</span>
-                      <span id="binanceAccountNameDisplay" style="font-weight: 700; color: #34d399;">-</span>
+                      <span>Account Name: <strong id="binanceAccountNameDisplay">-</strong></span>
                     </div>
                   </div>
-                  <button type="button" id="btnCopyPayId" class="btn-copy-action">📋 Copy Pay ID</button>
+                  <button type="button" id="btnCopyPayId" class="btn-copy-action">Copy Pay ID</button>
                 </div>
 
-                <div class="unified-card-divider"></div>
-
-                <div class="unified-card-footer-hint">
-                  ⚡ Send <strong>exact amount</strong> above (do not round) for instant automatic detection!
+                <div class="unified-notice-warn">
+                  Send the <strong>exact amount above</strong> without rounding so automatic detection completes immediately.
                 </div>
-
               </div>
             </div>
 
-            <!-- 3. USDT BEP-20 Details (Unified Nominal & Wallet Address) -->
+            <!-- 3. USDT BEP-20 Details -->
             <div id="bep20PendingContainer" style="display: none; flex-direction: column;">
               <div class="payment-unified-card">
-                
-                <!-- Nominal -->
                 <div class="unified-card-row">
                   <div class="unified-row-left">
-                    <span class="unified-row-label">Amount to Receive (Exact Amount)</span>
+                    <span class="unified-row-label">Exact Net Amount Required</span>
                     <div class="unified-row-value">
                       <span id="bep20AmountDisplay" class="payment-amount-display">0.000</span>
                       <span class="payment-currency-tag">USDT</span>
                     </div>
                   </div>
-                  <button type="button" id="btnCopyBep20Amount" class="btn-copy-action">📋 Copy Amount</button>
+                  <button type="button" id="btnCopyBep20Amount" class="btn-copy-action">Copy Amount</button>
                 </div>
 
                 <div class="unified-card-divider"></div>
 
-                <!-- Wallet Address -->
                 <div class="unified-card-row">
-                  <div class="unified-row-left" style="min-width: 0;">
+                  <div class="unified-row-left">
                     <span class="unified-row-label">Recipient Wallet Address (BSC BEP-20)</span>
                     <div id="bep20WalletDisplay" class="unified-address-box">0x...</div>
                     <div class="unified-sub-meta">
-                      <span>Network: <strong style="color: #f0b90b;">BNB Smart Chain (BEP-20)</strong></span>
-                      <span style="color: #64748b;">Contract: 0x55d3...7955</span>
+                      <span>Network: <strong>BNB Smart Chain (BEP-20)</strong></span>
+                      <span>Contract: 0x55d3...7955</span>
                     </div>
                   </div>
-                  <button type="button" id="btnCopyBep20Wallet" class="btn-copy-action">📋 Copy Address</button>
+                  <button type="button" id="btnCopyBep20Wallet" class="btn-copy-action">Copy Address</button>
                 </div>
 
-                <!-- Inline CEX Alert -->
                 <div class="unified-cex-alert">
-                  <span>⚠️</span>
-                  <div>
-                    Sending from Exchange (Indodax, Bybit, Binance, Tokocrypto)? Ensure <strong>"Receive Amount" (Net Amount)</strong> after fee is <strong>EXACTLY <span id="bep20CexAmount" style="color: #f0b90b; font-weight: 700;">0.000</span> USDT</strong>.
-                  </div>
+                  Withdrawing from an exchange (Binance, Bybit, OKX, etc.)? Make sure the Net Received Amount after withdrawal fees is <strong>EXACTLY <span id="bep20CexAmount">0.000</span> USDT</strong>.
                 </div>
-
               </div>
             </div>
 
-            <!-- ACTION BUTTONS & COMPACT STATUS -->
+            <!-- Actions -->
             <div class="payment-actions-box">
-              <button type="button" id="btnManualCheck" class="btn-check-paid compact-btn">
-                <span class="btn-check-spinner" id="manualCheckSpinner" style="display: none;">🔄</span>
-                <span class="btn-check-icon" id="manualCheckIcon">⚡</span>
-                <span id="manualCheckText">I Have Paid (Check Status Now)</span>
+              <button type="button" id="btnManualCheck" class="btn-check-paid">
+                <span id="manualCheckSpinner" style="display: none;">…</span>
+                <span id="manualCheckIcon" aria-hidden="true"></span>
+                <span id="manualCheckText">I Have Paid (Check Status)</span>
               </button>
 
               <div class="payment-auto-status">
-                <span class="pulse-dot"></span>
-                <span id="pollStatusText">System automatically checks payment status every 3 seconds...</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                <span id="pollStatusText">Automatic status check active every 3 seconds</span>
               </div>
 
               <div class="payment-secondary-actions">
-                <button type="button" id="btnCancelOrder" class="btn-cancel-order-link">
-                  ✕ Cancel This Order
-                </button>
-                <span class="action-divider">•</span>
-                <a href="/en/" class="btn-return-link">
-                  ← Continue Shopping in Catalog
-                </a>
+                <button type="button" id="btnCancelOrder" class="btn-cancel-order-link">Cancel Order</button>
+                <span class="action-sep" aria-hidden="true">·</span>
+                <a href="/en/" class="btn-return-link">Browse Catalog</a>
               </div>
             </div>
 
           </div>
         </div>
-
       </div>
 
-      <!-- Paid & License Delivered View (Auto-Revealed!) -->
+      <!-- Paid & License Delivered / Processing View -->
       <div id="successView" style="display: none;">
-        
-        <!-- Compact Celebration Top Banner -->
         <div class="success-header-compact">
-          <div class="success-icon-badge">🎉</div>
+          <div class="success-icon-badge" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </div>
           <div>
-            <h2 class="success-header-title">Payment Successful! Your Order is Ready</h2>
-            <p class="success-header-sub">Digimest automatic fulfillment has processed your license. Secure your data below.</p>
+            <h2 class="success-header-title" id="successHeaderTitle">Payment Successful — Your Order is Ready</h2>
+            <p class="success-header-sub" id="successHeaderSub">Copy your delivered credentials below and store them in a safe place.</p>
           </div>
         </div>
 
-        <!-- 2-Column Split: Left is Product/License (Primary), Right is Order Reference & Actions (Secondary) -->
         <div class="success-split-grid">
-          
-          <!-- LEFT COLUMN: PRODUCT LICENSE & CREDENTIALS (PRIMARY FOCUS) -->
+          <!-- Left: License Credentials -->
           <div class="success-col-product">
             <div>
-              <div class="success-card-tag tag-product">
-                <span>🔑</span> Your Digital License / Account
-              </div>
-
+              <div class="success-card-tag">Delivered Credentials / Keys</div>
               <div class="success-product-head">
                 <span class="success-product-name" id="sProdName">Loading product...</span>
-                <span id="sProdWarranty" class="badge badge-warranty">🛡️ Store Warranty</span>
+                <span id="sProdWarranty" class="badge badge-warranty">Store Warranty</span>
               </div>
 
-              <!-- Licenses rendered dynamically here -->
               <div id="itemsContainer"></div>
 
               <button type="button" id="copyAllKeysBtn" class="btn-copy-all-keys" style="display: none;">
-                📋 Copy All Licenses
+                Copy All Licenses
               </button>
             </div>
 
-            <div id="warrantyAlert" style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; padding: 0.65rem 0.85rem; margin-top: 0.75rem; font-size: 0.76rem; color: #fbbf24; line-height: 1.4;">
-              💡 <strong>Activation Tip:</strong> Save and secure your license/account credentials promptly within the warranty period.
+            <div id="warrantyAlert" class="warranty-alert-note">
+              <strong>Note:</strong> Save your delivered keys or credentials securely according to the store warranty terms.
             </div>
           </div>
 
-          <!-- RIGHT COLUMN: ORDER RECEIPT & PICKUP CODE (SECONDARY FOCUS) -->
+          <!-- Right: Order Access Code -->
           <div class="success-col-reference">
             <div>
-              <div class="success-card-tag tag-reference">
-                <span>📋</span> Order Receipt & Access
+              <div class="success-card-tag">Receipt &amp; Order Access</div>
+              <div class="reference-label">Order Access Code</div>
+              <div class="reference-code-box">
+                <span id="paidClaimCodeDisplay" class="reference-code-value">...</span>
+                <button type="button" id="btnCopyClaimCode" class="btn-copy-claim">Copy</button>
               </div>
-
-              <div class="reference-card-body">
-                <div style="font-size: 0.74rem; font-weight: 700; color: #cbd5e1; text-transform: uppercase;">
-                  Order Reference Pickup Code:
-                </div>
-                
-                <div class="reference-code-box">
-                  <span id="paidClaimCodeDisplay" class="reference-code-value">...</span>
-                  <button type="button" id="btnCopyClaimCode" class="btn-copy-claim">📋 Copy</button>
-                </div>
-
-                <div class="reference-notice-box">
-                  ℹ️ <strong>Not a product voucher:</strong> This is your order reference receipt number. Save this code if you ever need to retrieve this license later via the Get Product menu.
-                </div>
-
-                <a id="paidDirectClaimLink" href="#" target="_blank" class="btn-open-claim-link">
-                  <span>🔗 Open Order Claim Page ↗</span>
-                </a>
-              </div>
-            </div>
-
-            <div style="margin-top: 0.75rem;">
-              <a href="/en/" class="btn-shop-more" style="width: 100%; box-sizing: border-box;">
-                ← Continue Shopping in Catalog
+              <p class="reference-notice-box">
+                Save this code to reopen your order details anytime on the Track Order page.
+              </p>
+              <a id="paidDirectClaimLink" href="/en/claim" target="_blank" rel="noopener noreferrer" class="btn-open-claim-link">
+                Open Track Order Page
               </a>
             </div>
+            <a href="/en/" class="btn-shop-more">Explore More Products</a>
           </div>
-
         </div>
+      </div>
 
+      <!-- Refunded View -->
+      <div id="refundedView" class="payment-state-view" style="display: none;">
+        <h2>Transaction Refunded</h2>
+        <p>This order has been resolved with a refund by our admin team. Contact Customer Support if you need further details.</p>
+        <div class="state-callout-actions">
+          <a href="/en/" class="btn-buy">View Store</a>
+          <a href="#" target="_blank" rel="noopener noreferrer" class="btn-secondary-ink" data-tele-cs>Contact WhatsApp Support</a>
+        </div>
       </div>
 
       <!-- Expired View -->
-      <div id="expiredView" style="display: none;">
-        
-        <h2 style="font-size: 1.35rem; font-weight: 800; color: #f87171; margin-bottom: 0.5rem;">Payment Window Expired</h2>
-        <p style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 1.5rem;">The 15-minute time limit has expired. If you just completed payment or experienced a delay, check your order status.</p>
-        <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-          <button type="button" id="btnCheckExpiredLate" class="btn-submit" style="background: rgba(16, 185, 129, 0.15); border: 1px solid #10b981; color: #34d399; cursor: pointer;">
-            I Already Transferred (Recheck Status)
-          </button>
-          <a href="/en/" class="btn-nav" style="text-decoration: none; text-align: center; display: block; padding: 10px;">Create New Order</a>
+      <div id="expiredView" class="payment-state-view is-expired" style="display: none;">
+        <h2>Payment Window Expired</h2>
+        <p>The payment window has expired. If you already transferred funds, check the latest payment status below.</p>
+        <div class="state-callout-actions">
+          <button type="button" id="btnCheckExpiredLate" class="btn-buy">I Already Transferred (Recheck Status)</button>
+          <a href="/en/" class="btn-secondary-ink">Create New Order</a>
         </div>
       </div>
 
       <!-- Cancelled View -->
-      <div id="cancelledView" style="display: none;">
-        
-        <h2 style="font-size: 1.35rem; font-weight: 800; color: #94a3b8; margin-bottom: 0.5rem;">Order Cancelled</h2>
-        <p style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 1.5rem;">This transaction has been cancelled. The payment invoice is no longer valid and cannot be paid.</p>
-        <a href="/en/" class="btn-submit" style="text-decoration: none; display: block;">Back to Store Catalog</a>
+      <div id="cancelledView" class="payment-state-view" style="display: none;">
+        <h2>Order Cancelled</h2>
+        <p>This order has been cancelled. Its payment invoice is deactivated and can no longer be paid.</p>
+        <div class="state-callout-actions">
+          <a href="/en/" class="btn-buy">Return to Storefront</a>
+        </div>
       </div>
 
-      <div style="margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); font-size: 0.82rem; color: var(--text-muted); text-align: center;">
-        Need assistance with your payment? <a href="#" target="_blank" rel="noopener noreferrer" style="color: #38bdf8; font-weight: 600; text-decoration: underline;" data-tele-cs>Contact WhatsApp Support 24/7</a>
+      <div class="payment-footer-help">
+        Need help with your payment? <a href="#" target="_blank" rel="noopener noreferrer" data-tele-cs>Contact Digimest Support</a>
       </div>
-
     </div>
-  </div>
+  </main>
 
-  <!-- Modal Konfirmasi Batal Pesanan -->
+  <!-- Cancel Confirmation Modal -->
   <div class="modal-overlay" id="cancelConfirmModal">
-    <div class="modal-card cancel-modal-card">
-      
-      <h3 class="cancel-modal-title">Cancel This Order?</h3>
+    <div class="modal-card cancel-modal-card" role="dialog" aria-modal="true" aria-labelledby="cancelModalTitle">
+      <h3 id="cancelModalTitle" class="cancel-modal-title">Cancel This Order?</h3>
       <p class="cancel-modal-desc">
-        This payment invoice will be deactivated. You can create a new order anytime if you change your mind.
+        This payment invoice will be deactivated. You can create a new order anytime from the catalog.
       </p>
       <div class="cancel-modal-actions">
         <button type="button" id="btnDismissCancelModal" class="btn-modal-back">Back</button>
@@ -557,36 +558,27 @@
     </div>
   </div>
 
-  <!-- Drawer / Modal Riwayat Pesanan Saya (LocalStorage) -->
+  <!-- Order History Modal -->
   <div class="modal-overlay" id="historyModal">
-    <div class="modal-card" style="max-width: 620px;">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
       <div class="modal-header">
-        <h3 class="modal-title">My Order History</h3>
-        <button type="button" class="modal-close" id="closeHistoryBtn" aria-label="Close order history">&times;</button>
+        <h3 id="historyModalTitle" class="modal-title">My Order History</h3>
+        <button type="button" class="modal-close" id="closeHistoryBtn" aria-label="Close Order History">&times;</button>
       </div>
-      <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
-        This history is stored automatically in your browser without an account. You can reopen or reclaim your license at any time.
-      </div>
-      <div id="historyListContainer" style="display: flex; flex-direction: column; gap: 0.75rem; max-height: 400px; overflow-y: auto;">
-        <!-- Injected via JavaScript -->
-      </div>
+      <p class="modal-subtitle-note">
+        Your order history is stored locally in this browser with no account required. Reopen payment or view delivered keys anytime.
+      </p>
+      <div id="historyListContainer" class="history-list-scroll"></div>
     </div>
   </div>
 
-  <div id="toast" class="toast-notice"></div>
+  <div id="toast" class="toast-notice" role="status" aria-live="polite"></div>
 
-  <style>
-    @keyframes pulse {
-      0% { opacity: 0.4; transform: scale(0.9); }
-      50% { opacity: 1; transform: scale(1.1); }
-      100% { opacity: 0.4; transform: scale(0.9); }
-    }
-  </style>
-  <script src="/js/utils.js?v=5.9.20"></script>
-  <script src="/js/currency.js?v=5.9.20"></script>
-  <script src="/js/nav-mobile.js?v=5.9.20"></script>
-  <script src="/js/order-history.js?v=5.9.20"></script>
-  <script src="/js/payment.js?v=5.9.20"></script>
-  <script src="/js/support-links.js?v=5.9.21"></script>
+  <script src="/js/utils.js?v=6.4.0"></script>
+  <script src="/js/currency.js?v=6.4.0"></script>
+  <script src="/js/nav-mobile.js?v=6.4.0"></script>
+  <script src="/js/order-history.js?v=6.4.0"></script>
+  <script src="/js/payment.js?v=6.4.0"></script>
+  <script src="/js/support-links.js?v=6.4.0"></script>
 </body>
 </html>

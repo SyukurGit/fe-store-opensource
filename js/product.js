@@ -185,13 +185,13 @@ function showError(title, msg) {
   const loading = document.getElementById('productLoading');
   if (loading) loading.style.display = 'none';
   const content = document.getElementById('productDetailContent');
-  if (content) content.style.setProperty('display', 'none', 'important');
+  if (content) content.classList.add('is-hidden');
   const sticky = document.getElementById('mobileStickyBar');
   if (sticky) sticky.style.display = 'none';
   const bcName = document.getElementById('bcProductName');
   if (bcName) bcName.textContent = title;
   const errBox = document.getElementById('productError');
-  if (errBox) errBox.style.display = 'block';
+  if (errBox) errBox.style.display = 'flex';
   const titleEl = document.getElementById('errorTitle');
   if (titleEl) titleEl.textContent = title;
   const msgEl = document.getElementById('errorMessage');
@@ -200,8 +200,9 @@ function showError(title, msg) {
 
 function formatDate(dateStr) {
   if (!dateStr) return '-';
+  const isEn = (document.documentElement && document.documentElement.lang === 'en') || window.location.pathname.startsWith('/en');
   const d = new Date(dateStr);
-  return d.toLocaleDateString('id-ID', { year: 'numeric', month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(isEn ? 'en-US' : 'id-ID', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 function getStarString(rating) {
@@ -266,7 +267,7 @@ function renderReviewsSection(stats, reviews) {
     if (!reviews || reviews.length === 0) {
       listWrap.innerHTML = `
         <div class="reviews-empty-state">
-          ${isEn ? 'No customer reviews yet for this product.<br><span style="font-size: 0.8rem; opacity: 0.8;">Be the first buyer to review this product after completion!</span>' : 'Belum ada ulasan untuk produk ini.<br><span style="font-size: 0.8rem; opacity: 0.8;">Jadilah pembeli pertama yang memberikan penilaian setelah pesanan Anda lunas!</span>'}
+          ${isEn ? 'No customer reviews yet for this product. Buyers can leave a rating after order completion.' : 'Belum ada ulasan untuk produk ini. Penilaian dapat diisi setelah pesanan Anda selesai.'}
         </div>
       `;
     } else {
@@ -274,7 +275,7 @@ function renderReviewsSection(stats, reviews) {
         const initial = (r.author_name || 'U').charAt(0).toUpperCase();
         const dateStr = formatDate(r.created_at);
         const starStr = getStarString(r.rating);
-        const verifiedText = isEn ? '✓ Verified Buyer' : '✓ Terverifikasi';
+        const verifiedText = isEn ? 'Verified Buyer' : 'Pembeli Terverifikasi';
         const defaultAuthor = isEn ? 'Verified Customer' : 'Pelanggan Terverifikasi';
         const isVerified = r.verified === true || r.is_verified === true || r.verified_purchase === true;
         return `
@@ -298,14 +299,14 @@ function renderReviewsSection(stats, reviews) {
       } else {
         const firstBatch = reviews.slice(0, 5).map(renderCard).join('');
         const remainingBatch = reviews.slice(5).map(renderCard).join('');
-        const btnMoreText = isEn ? `View All Reviews (${reviews.length}) ▾` : `Lihat Seluruh Ulasan (${reviews.length}) ▾`;
+        const btnMoreText = isEn ? `View All Reviews (${reviews.length})` : `Lihat Semua Ulasan (${reviews.length})`;
         listWrap.innerHTML = `
           ${firstBatch}
           <div id="hiddenReviewsContainer" style="display: none;">
             ${remainingBatch}
           </div>
-          <div id="moreReviewsWrap" style="text-align: center; margin-top: 1.25rem;">
-            <button type="button" id="btnShowMoreReviews" class="btn-nav" style="display: inline-flex; align-items: center; gap: 6px; padding: 0.55rem 1.25rem; font-size: 0.85rem; color: #fbbf24; border-color: rgba(251, 191, 36, 0.35);">
+          <div id="moreReviewsWrap" style="text-align: center; margin-top: 14px;">
+            <button type="button" id="btnShowMoreReviews" class="btn-show-more-reviews">
               ${btnMoreText}
             </button>
           </div>
@@ -324,17 +325,20 @@ function renderReviewsSection(stats, reviews) {
 
 function renderProductDetail(p, stats, reviews) {
   document.body.classList.remove('product-error');
-  document.getElementById('productLoading').style.display = 'none';
+  const loadingEl = document.getElementById('productLoading');
+  if (loadingEl) loadingEl.style.display = 'none';
   const detailGrid = document.getElementById('productDetailContent');
   if (detailGrid) {
-    detailGrid.style.display = window.innerWidth <= 860 ? 'flex' : 'grid';
+    detailGrid.classList.remove('is-hidden');
+    detailGrid.style.display = '';
   }
 
   const isEn = (document.documentElement.lang === 'en') || window.location.pathname.startsWith('/en');
 
   // Page title & Breadcrumb
   document.title = `${p.name} - Digimest`;
-  document.getElementById('bcProductName').textContent = p.name;
+  const bcName = document.getElementById('bcProductName');
+  if (bcName) bcName.textContent = p.name;
 
   // Header
   const prodLogoEl = document.getElementById('dProdLogo');
@@ -371,46 +375,58 @@ function renderProductDetail(p, stats, reviews) {
   const isOut = p.stock <= 0 || !!p.isForceOutOfStock;
   const stockText = isOut
     ? (isEn ? 'Out of Stock' : 'Habis')
-    : (p.stockCapped ? (isEn ? '>1000 In Stock' : '>1000 Stok') : (isEn ? `${p.stock} In Stock` : `${p.stock} Stok`));
+    : (p.stockCapped ? (isEn ? '>1000 in stock' : 'Stok >1000') : (isEn ? `${p.stock} in stock` : `Stok ${p.stock}`));
   const stockBadge = document.getElementById('dProdStock');
-  stockBadge.textContent = `● ${stockText}`;
-  if (isOut) stockBadge.classList.add('empty');
+  if (stockBadge) {
+    stockBadge.textContent = stockText;
+    stockBadge.classList.toggle('empty', isOut);
+  }
 
   const dStockNoteEl = document.getElementById('dStockNote');
   if (dStockNoteEl) {
-    dStockNoteEl.textContent = isOut ? (isEn ? '● Out of Stock' : '● Stok Habis') : (isEn ? `● Available: ${stockText}` : `● Tersedia: ${stockText}`);
-    if (isOut) {
-      dStockNoteEl.classList.add('empty');
-    } else {
-      dStockNoteEl.classList.remove('empty');
-    }
+    dStockNoteEl.textContent = isOut ? (isEn ? 'Out of Stock' : 'Stok Habis') : (isEn ? `Available: ${stockText}` : `Tersedia: ${stockText}`);
+    dStockNoteEl.classList.toggle('empty', isOut);
   }
   const modalStock = document.getElementById('mModalStockNote');
   if (modalStock) {
     modalStock.textContent = isOut ? (isEn ? 'Out of Stock' : 'Stok Habis') : (isEn ? `Available: ${stockText}` : `Tersedia: ${stockText}`);
-    if (isOut) modalStock.style.color = '#f87171';
+    modalStock.classList.toggle('is-out', isOut);
+    modalStock.style.color = '';
   }
+
+  const buyBtn = document.getElementById('btnOpenCheckoutFromDetail');
+  const stickyBtn = document.getElementById('btnStickyBuy');
+  const detailQtyInput = document.getElementById('detailQtyInput');
+  const btnQtyMinus = document.getElementById('btnQtyMinus');
+  const btnQtyPlus = document.getElementById('btnQtyPlus');
+  const modalInput = document.getElementById('modalQtyInput');
+  const btnMMinus = document.getElementById('btnModalQtyMinus');
+  const btnMPlus = document.getElementById('btnModalQtyPlus');
+
   if (isOut) {
-    const buyBtn = document.getElementById('btnOpenCheckoutFromDetail');
     if (buyBtn) {
       buyBtn.disabled = true;
-      buyBtn.textContent = isEn ? 'Product Out of Stock' : 'Stok Produk Habis';
-      buyBtn.style.opacity = '0.6';
-      buyBtn.style.cursor = 'not-allowed';
+      buyBtn.textContent = isEn ? 'Out of Stock' : 'Stok Habis';
     }
-    const stickyBtn = document.getElementById('btnStickyBuy');
     if (stickyBtn) {
       stickyBtn.disabled = true;
       stickyBtn.textContent = isEn ? 'Out of Stock' : 'Stok Habis';
-      stickyBtn.style.opacity = '0.6';
-      stickyBtn.style.cursor = 'not-allowed';
     }
-    const modalInput = document.getElementById('modalQtyInput');
-    if (modalInput) modalInput.disabled = true;
-    const btnMMinus = document.getElementById('btnModalQtyMinus');
-    if (btnMMinus) btnMMinus.disabled = true;
-    const btnMPlus = document.getElementById('btnModalQtyPlus');
-    if (btnMPlus) btnMPlus.disabled = true;
+    [detailQtyInput, btnQtyMinus, btnQtyPlus, modalInput, btnMMinus, btnMPlus].forEach(el => {
+      if (el) el.disabled = true;
+    });
+  } else {
+    if (buyBtn) {
+      buyBtn.disabled = false;
+      buyBtn.textContent = isEn ? 'Buy Now' : 'Beli Sekarang';
+    }
+    if (stickyBtn) {
+      stickyBtn.disabled = false;
+      stickyBtn.textContent = isEn ? 'Buy Now' : 'Beli Sekarang';
+    }
+    [detailQtyInput, modalInput].forEach(el => {
+      if (el) el.disabled = false;
+    });
   }
 
   // Promo Strikethrough & Badges
@@ -421,7 +437,7 @@ function renderProductDetail(p, stats, reviews) {
     if (promoStrikeWrap) {
       promoStrikeWrap.style.display = 'flex';
       document.getElementById('dStrikedPrice').textContent = formatIDR(p.referencePriceIDR);
-      document.getElementById('dDiscountBadge').textContent = `-${p.discountPercent}% OFF`;
+      document.getElementById('dDiscountBadge').textContent = `-${p.discountPercent}%`;
     }
     if (stickyStrikeWrap) {
       stickyStrikeWrap.style.display = 'flex';
@@ -436,10 +452,10 @@ function renderProductDetail(p, stats, reviews) {
   }
 
   // Description
-  document.getElementById('dProdDesc').textContent = p.description || (isEn ? 'Instant premium digital license delivered after payment verification.' : 'Lisensi akun premium langsung aktif setelah pembayaran diverifikasi.');
+  document.getElementById('dProdDesc').textContent = p.description || (isEn ? 'Digital license details are delivered right after payment verification.' : 'Rincian lisensi digital dikirim segera setelah pembayaran terverifikasi.');
 
   // Terms Box (Default: Membeli berarti setuju)
-  const termsText = p.terms || (isEn ? 'By purchasing, you agree to our terms and conditions.' : 'Membeli berarti setuju.');
+  const termsText = p.terms || (isEn ? 'By purchasing, you agree to our store terms and conditions.' : 'Membeli berarti setuju dengan syarat & ketentuan toko.');
   document.getElementById('dProdTerms').textContent = termsText;
 
   updateCalculations();
@@ -494,7 +510,8 @@ function updateCalculations() {
         feedback.textContent = isEn
           ? `Voucher ${vCode} auto-cancelled: minimum spend of ${formatCurrency(vMin)} not met.`
           : `Voucher ${vCode} dibatalkan otomatis: minimal belanja ${formatIDR(vMin)} belum terpenuhi.`;
-        feedback.style.color = '#f87171';
+        feedback.className = 'voucher-feedback feedback-error';
+        feedback.style.color = '';
         feedback.style.display = 'block';
       }
       showToast(isEn ? `Voucher ${vCode} cancelled because quantity decreased.` : `Voucher ${vCode} dibatalkan karena kuantitas berkurang.`);
@@ -512,7 +529,7 @@ function updateCalculations() {
     if (vAmount) {
       if (isPureUSD) {
         const discUSD = (effectiveDiscount / usdRate).toFixed(2);
-        vAmount.textContent = `-$${discUSD} USDT`;
+        vAmount.textContent = `-${discUSD} USDT`;
       } else {
         vAmount.textContent = `-${formatIDR(effectiveDiscount)}`;
       }
@@ -527,8 +544,8 @@ function updateCalculations() {
   if (isPureUSD) {
     const usdAmount = (finalTotal / usdRate).toFixed(2);
     const unitUsd = (unitPrice / usdRate).toFixed(2);
-    document.getElementById('mUnitPrice').textContent = `$${unitUsd} USDT`;
-    formattedTotal = `$${usdAmount} USDT`;
+    document.getElementById('mUnitPrice').textContent = `${unitUsd} USDT`;
+    formattedTotal = `${usdAmount} USDT`;
   } else {
     if (activeCur === 'USD') {
       const usdAmount = (finalTotal / usdRate).toFixed(2);
@@ -569,31 +586,32 @@ function updateCalculations() {
 }
 
 function updateModalStepperButtons() {
-  const btnMinus = document.getElementById('btnModalQtyMinus');
-  const btnPlus = document.getElementById('btnModalQtyPlus');
+  const isOut = !currentProduct || currentProduct.stock <= 0 || !!currentProduct.isForceOutOfStock;
   const maxQty = getMaxAvailableQty();
 
-  if (btnMinus) {
-    const isMin = currentQty <= 1;
-    btnMinus.disabled = isMin;
-    btnMinus.classList.toggle('disabled', isMin);
-    if (isMin) {
-      btnMinus.setAttribute('aria-disabled', 'true');
-    } else {
-      btnMinus.removeAttribute('aria-disabled');
-    }
-  }
+  const btnMinus = document.getElementById('btnModalQtyMinus');
+  const btnPlus = document.getElementById('btnModalQtyPlus');
+  const btnDetailMinus = document.getElementById('btnQtyMinus');
+  const btnDetailPlus = document.getElementById('btnQtyPlus');
 
-  if (btnPlus) {
-    const isMax = currentQty >= maxQty;
-    btnPlus.disabled = isMax;
-    btnPlus.classList.toggle('disabled', isMax);
-    if (isMax) {
-      btnPlus.setAttribute('aria-disabled', 'true');
-    } else {
-      btnPlus.removeAttribute('aria-disabled');
-    }
-  }
+  const isMin = isOut || currentQty <= 1;
+  const isMax = isOut || currentQty >= maxQty;
+
+  [btnMinus, btnDetailMinus].forEach(el => {
+    if (!el) return;
+    el.disabled = isMin;
+    el.classList.toggle('disabled', isMin);
+    if (isMin) el.setAttribute('aria-disabled', 'true');
+    else el.removeAttribute('aria-disabled');
+  });
+
+  [btnPlus, btnDetailPlus].forEach(el => {
+    if (!el) return;
+    el.disabled = isMax;
+    el.classList.toggle('disabled', isMax);
+    if (isMax) el.setAttribute('aria-disabled', 'true');
+    else el.removeAttribute('aria-disabled');
+  });
 }
 
 function openGwSelectorModal() {
@@ -610,53 +628,29 @@ function openQrisRegionNoticeModal() {
   const rateText = (appConfig.usd_rate || 18000).toLocaleString('id-ID');
   const rateEl = document.getElementById('qrisNoticeRate');
   if (rateEl) rateEl.textContent = rateText;
+  const inlineNotice = document.getElementById('qrisInlineNotice');
+  if (inlineNotice) {
+    inlineNotice.classList.remove('is-hidden');
+    inlineNotice.style.display = 'flex';
+  }
   document.getElementById('qrisRegionNoticeModal')?.classList.add('open');
 }
 
 function closeQrisRegionNoticeModal() {
+  const inlineNotice = document.getElementById('qrisInlineNotice');
+  if (inlineNotice) {
+    inlineNotice.classList.add('is-hidden');
+    inlineNotice.style.display = 'none';
+  }
   document.getElementById('qrisRegionNoticeModal')?.classList.remove('open');
 }
 
-let recalcTimer = null;
 function triggerPriceRecalcAnimation(callback) {
-  const summaryBox = document.getElementById('orderSummaryBox');
-  const totalEls = document.querySelectorAll('.m-total-price-val, #mTotalPrice');
-  const vAmount = document.getElementById('mVoucherDiscountAmount');
-  const isEn = (document.documentElement.lang === 'en') || window.location.pathname.startsWith('/en');
-
-  if (recalcTimer) clearTimeout(recalcTimer);
-
-  if (totalEls.length > 0) {
-    const spinnerHTML = `<span class="price-calc-spinner"><svg class="spin-svg" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none"><circle cx="12" cy="12" r="10" stroke-opacity="0.2"></circle><path d="M12 2a10 10 0 0 1 10 10" stroke-linecap="round"></path></svg> <span>${isEn ? 'Calculating...' : 'Menghitung...'}</span></span>`;
-    totalEls.forEach(el => { el.innerHTML = spinnerHTML; });
+  if (typeof callback === 'function') {
+    callback();
+  } else {
+    updateCalculations();
   }
-  if (vAmount && appliedVoucher) {
-    vAmount.innerHTML = `<span class="calc-pulse-dots">•••</span>`;
-  }
-  if (summaryBox) {
-    summaryBox.classList.remove('quote-calculating');
-    void summaryBox.offsetWidth;
-    summaryBox.classList.add('quote-calculating');
-  }
-
-  recalcTimer = setTimeout(() => {
-    if (typeof callback === 'function') {
-      callback();
-    } else {
-      updateCalculations();
-    }
-    if (summaryBox) summaryBox.classList.remove('quote-calculating');
-    totalEls.forEach(el => {
-      el.classList.remove('price-pop-in');
-      void el.offsetWidth;
-      el.classList.add('price-pop-in');
-    });
-    if (vAmount && appliedVoucher) {
-      vAmount.classList.remove('price-pop-in');
-      void vAmount.offsetWidth;
-      vAmount.classList.add('price-pop-in');
-    }
-  }, 220);
 }
 
 function setupPaymentSelectorListeners() {
@@ -678,47 +672,46 @@ function setupPaymentSelectorListeners() {
   btnCloseSelector?.addEventListener('click', closeGwSelectorModal);
   btnCloseQris?.addEventListener('click', closeQrisRegionNoticeModal);
 
-  // Gateway items in selector modal
   const selQRIS = document.getElementById('selPayQRIS');
   const selBinance = document.getElementById('selPayBinance');
   const selBep20 = document.getElementById('selPayBep20');
 
   selQRIS?.addEventListener('click', () => {
     if (selectedPaymentGateway === 'PAYMENTG') {
+      closeQrisRegionNoticeModal();
       closeGwSelectorModal();
       return;
     }
 
-    // Rules:
-    // 1. Target notice: Non-Indonesian IP ATAU mata uang awal sebelum checkout disetel ke USD.
-    // 2. Pengguna Indonesia (mata uang IDR & IP Indo): langsung aktifkan QRIS tanpa interupsi.
     if (shouldShowQrisNotice()) {
       openQrisRegionNoticeModal();
     } else {
+      closeQrisRegionNoticeModal();
       selectPaymentMethod('PAYMENTG', 'QRIS', 'SHOPEEPAY', true);
-      setTimeout(closeGwSelectorModal, 80);
+      closeGwSelectorModal();
     }
   });
 
   selBinance?.addEventListener('click', () => {
+    closeQrisRegionNoticeModal();
     if (selectedPaymentGateway === 'BINANCE') {
       closeGwSelectorModal();
       return;
     }
     selectPaymentMethod('BINANCE', 'BINANCE_PAY', 'USDT', true);
-    setTimeout(closeGwSelectorModal, 80);
+    closeGwSelectorModal();
   });
 
   selBep20?.addEventListener('click', () => {
+    closeQrisRegionNoticeModal();
     if (selectedPaymentGateway === 'USDT_BEP20') {
       closeGwSelectorModal();
       return;
     }
     selectPaymentMethod('USDT_BEP20', 'CRYPTO', 'BEP20', true);
-    setTimeout(closeGwSelectorModal, 80);
+    closeGwSelectorModal();
   });
 
-  // Region Notice Modal actions
   const btnConfirmQRIS = document.getElementById('btnConfirmSwitchToQRIS');
   const btnCancelQRIS = document.getElementById('btnCancelSwitchToQRIS');
 
@@ -741,16 +734,27 @@ function selectPaymentMethod(gateway, method, channel, triggerAnim = false) {
 
   const isEn = (document.documentElement.lang === 'en') || window.location.pathname.startsWith('/en');
 
-  // Update selector options active states
   const selQRIS = document.getElementById('selPayQRIS');
   const selBinance = document.getElementById('selPayBinance');
   const selBep20 = document.getElementById('selPayBep20');
 
-  selQRIS?.classList.toggle('active', gateway === 'PAYMENTG');
-  selBinance?.classList.toggle('active', gateway === 'BINANCE');
-  selBep20?.classList.toggle('active', gateway === 'USDT_BEP20');
+  const isQrisActive = gateway === 'PAYMENTG';
+  const isBinanceActive = gateway === 'BINANCE';
+  const isBepActive = gateway === 'USDT_BEP20';
 
-  // Update active single gateway card
+  if (selQRIS) {
+    selQRIS.classList.toggle('active', isQrisActive);
+    selQRIS.setAttribute('aria-pressed', isQrisActive ? 'true' : 'false');
+  }
+  if (selBinance) {
+    selBinance.classList.toggle('active', isBinanceActive);
+    selBinance.setAttribute('aria-pressed', isBinanceActive ? 'true' : 'false');
+  }
+  if (selBep20) {
+    selBep20.classList.toggle('active', isBepActive);
+    selBep20.setAttribute('aria-pressed', isBepActive ? 'true' : 'false');
+  }
+
   const activeLogo = document.getElementById('activeGwLogo');
   const activeTitle = document.getElementById('activeGwTitle');
   const activeSubtitle = document.getElementById('activeGwSubtitle');
@@ -766,17 +770,19 @@ function selectPaymentMethod(gateway, method, channel, triggerAnim = false) {
     if (activeTitle) activeTitle.textContent = 'Binance Pay (Crypto)';
     if (activeSubtitle) {
       activeSubtitle.textContent = isEn
-        ? '0% Gas Fee • Instant Auto-Detect • USD'
-        : '0% Gas Fee • Auto Konfirmasi Cepat via Binance App';
+        ? '0% Gas Fee · Binance App · USD / USDT'
+        : 'Bebas Gas Fee · Konfirmasi via Aplikasi Binance';
     }
     if (badge) {
       badge.textContent = 'USD / USDT';
-      badge.style.background = 'rgba(245, 158, 11, 0.15)';
-      badge.style.color = '#fbbf24';
+      badge.classList.remove('is-idr');
+      badge.classList.add('is-crypto');
+      badge.style.background = '';
+      badge.style.color = '';
     }
     if (sumMethod) {
       sumMethod.textContent = 'Binance Pay (USDT)';
-      sumMethod.style.color = '#fbbf24';
+      sumMethod.style.color = '';
     }
     if (rateRow) rateRow.style.display = 'none';
   } else if (gateway === 'USDT_BEP20' || method === 'CRYPTO') {
@@ -787,41 +793,44 @@ function selectPaymentMethod(gateway, method, channel, triggerAnim = false) {
     if (activeTitle) activeTitle.textContent = 'USDT BEP-20 (BNB Smart Chain)';
     if (activeSubtitle) {
       activeSubtitle.textContent = isEn
-        ? 'Decentralized Web3 Transfer • Low Gas'
-        : 'Trust Wallet, Metamask, Binance • Low Gas';
+        ? 'On-chain Web3 transfer · Low gas'
+        : 'Transfer on-chain BEP-20 · Trust Wallet, MetaMask, Binance';
     }
     if (badge) {
       badge.textContent = 'USDT (BEP-20)';
-      badge.style.background = 'rgba(240, 185, 11, 0.15)';
-      badge.style.color = '#f0b90b';
+      badge.classList.remove('is-idr');
+      badge.classList.add('is-crypto');
+      badge.style.background = '';
+      badge.style.color = '';
     }
     if (sumMethod) {
       sumMethod.textContent = 'USDT BEP-20 (BSC)';
-      sumMethod.style.color = '#f0b90b';
+      sumMethod.style.color = '';
     }
     if (rateRow) rateRow.style.display = 'none';
   } else {
-    // Default: QRIS
     if (activeLogo) {
       activeLogo.src = '/logo/kris.png';
       activeLogo.alt = 'QRIS';
     }
     if (activeTitle) {
-      activeTitle.textContent = isEn ? 'Instant QRIS (Multi-Bank)' : 'QRIS Instant Multi-Bank';
+      activeTitle.textContent = isEn ? 'QRIS Multi-Bank' : 'QRIS Multi-Bank';
     }
     if (activeSubtitle) {
       activeSubtitle.textContent = isEn
-        ? 'Indonesian Bank & E-Wallets • 0% Fee'
-        : 'BCA, Mandiri, BRI, GoPay, OVO, Dana • 0% Fee';
+        ? 'Indonesian Banks & E-Wallets · Unique verification code'
+        : 'Bank & E-Wallet Indonesia · Kode unik verifikasi';
     }
     if (badge) {
       badge.textContent = 'IDR (Rupiah)';
-      badge.style.background = 'rgba(16, 185, 129, 0.15)';
-      badge.style.color = '#10b981';
+      badge.classList.remove('is-crypto');
+      badge.classList.add('is-idr');
+      badge.style.background = '';
+      badge.style.color = '';
     }
     if (sumMethod) {
-      sumMethod.textContent = isEn ? 'Instant QRIS (Multi-Bank)' : 'QRIS Instant Multi-Bank';
-      sumMethod.style.color = '#60a5fa';
+      sumMethod.textContent = 'QRIS Multi-Bank';
+      sumMethod.style.color = '';
     }
     if (rateRow) {
       const activeCur = window.DigimestCurrency ? window.DigimestCurrency.getCurrency() : 'IDR';
@@ -829,11 +838,7 @@ function selectPaymentMethod(gateway, method, channel, triggerAnim = false) {
     }
   }
 
-  if (triggerAnim) {
-    triggerPriceRecalcAnimation();
-  } else {
-    updateCalculations();
-  }
+  updateCalculations();
 }
 
 let voucherRevalidateTimer = null;
@@ -866,6 +871,7 @@ async function revalidateAppliedVoucher() {
           ? `Voucher ${code} is no longer valid for this quantity.`
           : `Voucher ${code} tidak berlaku untuk jumlah ini.`;
         feedback.className = 'voucher-feedback feedback-error';
+        feedback.style.color = '';
         feedback.style.display = 'block';
       }
       showToast(isEn ? 'Voucher removed: quantity changed.' : 'Voucher dilepas: jumlah berubah.');
@@ -992,12 +998,13 @@ function setupEventListeners() {
       errEl.style.display = 'none';
       errEl.textContent = '';
     }
+    emailInput.classList.remove('is-invalid');
     emailInput.style.borderColor = '';
   });
 
   // Voucher handlers
   document.getElementById('btnApplyVoucher')?.addEventListener('click', handleApplyVoucher);
-  document.getElementById('btnCancelVoucher')?.addEventListener('click', handleCancelVoucher);
+  document.getElementById('btnCancelVoucher')?.addEventListener('click', () => handleCancelVoucher(false));
   document.getElementById('voucherInput')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -1097,8 +1104,9 @@ async function handleApplyVoucher() {
       };
 
       if (feedback) {
-        feedback.textContent = `✓ ${json.data.message || (isEn ? 'Voucher applied successfully!' : 'Voucher berhasil diterapkan!')}`;
+        feedback.textContent = json.data.message || (isEn ? 'Voucher applied successfully.' : 'Voucher berhasil diterapkan.');
         feedback.className = 'voucher-feedback feedback-success';
+        feedback.style.color = '';
         feedback.style.display = 'block';
       }
 
@@ -1106,7 +1114,7 @@ async function handleApplyVoucher() {
       btnApply.style.display = 'none';
       const btnCancel = document.getElementById('btnCancelVoucher');
       if (btnCancel) {
-        btnCancel.textContent = isEn ? '✕ Remove' : '✕ Batalkan';
+        btnCancel.textContent = isEn ? 'Remove' : 'Batalkan';
         btnCancel.style.display = 'inline-flex';
       }
       const statusTag = document.getElementById('voucherStatusTag');
@@ -1115,21 +1123,23 @@ async function handleApplyVoucher() {
         statusTag.style.display = 'inline';
       }
 
-      triggerPriceRecalcAnimation();
-      showToast(isEn ? `Voucher ${json.data.code} applied!` : `Voucher ${json.data.code} berhasil diterapkan!`);
+      updateCalculations();
+      showToast(isEn ? `Voucher ${json.data.code} applied.` : `Voucher ${json.data.code} berhasil diterapkan.`);
     } else {
       appliedVoucher = null;
       if (feedback) {
-        feedback.textContent = `✕ ${json.error || (isEn ? 'Voucher is invalid or limit reached' : 'Kode voucher tidak valid atau kuota telah habis')}`;
+        feedback.textContent = json.error || (isEn ? 'Voucher is invalid or limit reached.' : 'Kode voucher tidak valid atau kuota habis.');
         feedback.className = 'voucher-feedback feedback-error';
+        feedback.style.color = '';
         feedback.style.display = 'block';
       }
-      triggerPriceRecalcAnimation();
+      updateCalculations();
     }
   } catch (err) {
     if (feedback) {
       feedback.textContent = isEn ? 'Failed to connect to voucher validation server.' : 'Gagal menghubungi server validasi voucher.';
       feedback.className = 'voucher-feedback feedback-error';
+      feedback.style.color = '';
       feedback.style.display = 'block';
     }
   } finally {
@@ -1158,12 +1168,14 @@ function handleCancelVoucher(keepFeedbackMsg = false) {
   const feedback = document.getElementById('voucherFeedback');
   if (feedback && !keepFeedbackMsg) {
     feedback.className = 'voucher-feedback';
+    feedback.style.color = '';
+    feedback.textContent = '';
     feedback.style.display = 'none';
   }
   const statusTag = document.getElementById('voucherStatusTag');
   if (statusTag) statusTag.style.display = 'none';
 
-  triggerPriceRecalcAnimation();
+  updateCalculations();
 }
 
 function openCheckoutModal() {
@@ -1174,6 +1186,7 @@ function openCheckoutModal() {
     showToast(isEn ? 'Sorry, this product is currently out of stock.' : 'Mohon maaf, stok produk ini sedang habis atau dinonaktifkan sementara.');
     return;
   }
+  closeQrisRegionNoticeModal();
   const modal = document.getElementById('checkoutModal');
   document.getElementById('mProdName').textContent = currentProduct.name;
   document.getElementById('mProdType').textContent = currentProduct.type || 'Digital License';
@@ -1236,13 +1249,14 @@ async function submitCheckout() {
 
   const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!email || !emailPattern.test(email)) {
-    const errMsg = isEn ? 'Please enter a valid email address for product pickup code delivery!' : 'Silakan masukkan alamat email yang valid untuk pengiriman kode ambil produk!';
+    const errMsg = isEn ? 'Please enter a valid email address for order access code delivery.' : 'Silakan masukkan alamat email yang valid untuk pengiriman kode akses pesanan.';
     if (emailErr) {
       emailErr.textContent = errMsg;
       emailErr.style.display = 'block';
     }
     if (emailInput) {
-      emailInput.style.borderColor = '#ef4444';
+      emailInput.classList.add('is-invalid');
+      emailInput.style.borderColor = '';
       emailInput.focus();
       try {
         emailInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1260,18 +1274,18 @@ async function submitCheckout() {
   window.__digimestCheckoutInFlight = true;
   if (btn) btn.disabled = true;
   if (isBinance) {
-    btn.innerText = isEn ? 'Preparing Binance Pay...' : 'Menyiapkan Binance Pay (USDT)...';
+    btn.innerText = isEn ? 'Preparing Binance Pay...' : 'Menyiapkan Binance Pay...';
   } else if (isBep20) {
     btn.innerText = isEn ? 'Preparing USDT (BEP-20)...' : 'Menyiapkan USDT (BEP-20)...';
   } else {
-    btn.innerText = isEn ? 'Preparing Instant QRIS...' : 'Menyiapkan QRIS ShopeePay...';
+    btn.innerText = isEn ? 'Preparing QRIS...' : 'Menyiapkan QRIS...';
   }
 
   const defaultBtnText = isBinance
-    ? (isEn ? 'Pay Now via Binance Pay ➔' : 'Bayar Sekarang via Binance Pay ➔')
+    ? (isEn ? 'Pay Now via Binance Pay' : 'Bayar Sekarang via Binance Pay')
     : (isBep20
-        ? (isEn ? 'Pay Now via USDT (BEP-20) ➔' : 'Bayar Sekarang via USDT (BEP-20) ➔')
-        : (isEn ? 'Pay Now via QRIS ➔' : 'Bayar Sekarang via QRIS ➔'));
+        ? (isEn ? 'Pay Now via USDT (BEP-20)' : 'Bayar Sekarang via USDT (BEP-20)')
+        : (isEn ? 'Pay Now via QRIS' : 'Bayar Sekarang via QRIS'));
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);

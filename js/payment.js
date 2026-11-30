@@ -1,4 +1,4 @@
-// Digimest Payment Page Engine
+// Digimest Payment Cashier Engine
 
 let pollInterval = null;
 let timerInterval = null;
@@ -7,10 +7,14 @@ let currentClaimCode = '';
 let deliveredKeys = [];
 let currentOrderData = null;
 let isTerminal = false;
+let isServerTerminal = false;
 let isPolling = false;
 let statusErrorCount = 0;
 let lastSyncedSignature = '';
 let manualCheckTimer = null;
+let currentPollRateMs = 3000;
+let hasShownPaidToast = false;
+let sawPendingInSession = false;
 
 function formatIDR(num) {
   if (window.DigimestCurrency && typeof window.DigimestCurrency.format === 'function') {
@@ -42,19 +46,19 @@ function copyText(text) {
     ta.select();
     try { document.execCommand('copy'); } catch (e) {}
     document.body.removeChild(ta);
-    showToast(isEn ? 'Copied to clipboard!' : 'Berhasil disalin!');
+    showToast(isEn ? 'Copied to clipboard.' : 'Berhasil disalin ke clipboard.');
     return;
   }
   navigator.clipboard.writeText(text).then(() => {
-    showToast(isEn ? 'Copied to clipboard! 📋' : 'Berhasil disalin ke clipboard! 📋');
+    showToast(isEn ? 'Copied to clipboard.' : 'Berhasil disalin ke clipboard.');
   }).catch(() => {
     const ta = document.createElement('textarea');
     ta.value = text;
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand('copy');
+    try { document.execCommand('copy'); } catch (e) {}
     document.body.removeChild(ta);
-    showToast(isEn ? 'Copied to clipboard!' : 'Berhasil disalin!');
+    showToast(isEn ? 'Copied to clipboard.' : 'Berhasil disalin ke clipboard.');
   });
 }
 
@@ -62,13 +66,14 @@ function copyWithFeedback(text, btnEl) {
   if (!text) return;
   copyText(text);
   if (!btnEl) return;
-  const originalHtml = btnEl.innerHTML;
+  const originalText = btnEl.dataset.origLabel || btnEl.textContent;
+  btnEl.dataset.origLabel = originalText;
   const isEn = document.documentElement.lang === 'en';
   btnEl.classList.add('copied');
-  btnEl.textContent = isEn ? '✓ Copied!' : '✓ Tersalin!';
+  btnEl.textContent = isEn ? 'Copied' : 'Tersalin';
   setTimeout(() => {
     btnEl.classList.remove('copied');
-    btnEl.innerHTML = originalHtml;
+    btnEl.textContent = originalText;
   }, 1500);
 }
 
@@ -89,31 +94,6 @@ function getOrderHandler() {
   return window.DigimestOrders || window.DigihubOrders || window.StoreKuOrders;
 }
 
-async function loadPaymentDetails() {
-  const params = new URLSearchParams(window.location.search);
-  currentInvoice = params.get('inv') || params.get('invoice');
-
-  const isEn = (document.documentElement && document.documentElement.lang === 'en') || window.location.pathname.startsWith('/en');
-  if (!currentInvoice) {
-    if (typeof showToast === 'function') {
-      showToast(isEn ? 'Invoice number not found. Redirecting...' : 'Nomor invoice tidak ditemukan. Mengalihkan...');
-    }
-    setTimeout(() => {
-      window.location.href = isEn ? '/en/' : '/';
-    }, 1000);
-    return;
-  }
-
-  document.getElementById('invDisplay').textContent = currentInvoice;
-
-  await checkStatus();
-
-  // Start status polling every 3 seconds, but never for a final state
-  if (!isTerminal && !pollInterval) {
-    pollInterval = setInterval(checkStatus, 3000);
-  }
-}
-
 function stopPolling() {
   clearInterval(pollInterval);
   clearInterval(timerInterval);
@@ -121,12 +101,51 @@ function stopPolling() {
   timerInterval = null;
 }
 
-function updatePollStatusText() {
+function resetPollingRate(ms) {
+  if (isTerminal) return;
+  if (pollInterval && currentPollRateMs === ms) return;
+  currentPollRateMs = ms;
+  clearInterval(pollInterval);
+  pollInterval = setInterval(() => checkStatus(false), currentPollRateMs);
+}
+
+async function loadPaymentDetails() {
+  const params = new URLSearchParams(window.location.search);
+  currentInvoice = params.get('inv') || params.get('invoice');
+
+  const isEn = (document.documentElement && document.documentElement.lang === 'en') || window.location.pathname.startsWith('/en');
+  if (!currentInvoice) {
+    showToast(isEn ? 'Invoice number not found. Redirecting...' : 'Nomor invoice tidak ditemukan. Mengalihkan...');
+    setTimeout(() => {
+      window.location.href = isEn ? '/en/' : '/';
+    }, 1000);
+    return;
+  }
+
+  const invEl = document.getElementById('invDisplay');
+  if (invEl) invEl.textContent = currentInvoice;
+
+  await checkStatus(false);
+
+  if (!isTerminal && !pollInterval) {
+    pollInterval = setInterval(() => checkStatus(false), currentPollRateMs);
+  }
+}
+
+function updatePollStatusText(customText) {
   const el = document.getElementById('pollStatusText');
   if (!el) return;
   const isEn = document.documentElement.lang === 'en';
-  const time = new Date().toLocaleTimeString(isEn ? 'en-GB' : 'id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  el.textContent = isEn ? `Auto-checked · ${time}` : `Dicek otomatis · ${time}`;
+  if (customText) {
+    el.textContent = customText;
+    return;
+  }
+  const time = new Date().toLocaleTimeString(isEn ? 'en-GB' : 'id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+  el.textContent = isEn ? `Auto-checked at ${time}` : `Dicek otomatis · ${time}`;
 }
 
 function showStatusErrorView() {
@@ -139,8 +158,7 @@ function showStatusErrorView() {
       : 'Kami tidak dapat menghubungi server pembayaran. Pesanan Anda aman — periksa koneksi lalu coba lagi.';
   }
   if (view) view.style.display = 'flex';
-  const poll = document.getElementById('pollStatusText');
-  if (poll) poll.textContent = isEn ? 'Automatic checks paused' : 'Pemeriksaan otomatis berhenti';
+  updatePollStatusText(isEn ? 'Automatic checks paused' : 'Pemeriksaan otomatis berhenti');
 }
 
 function hideStatusErrorView() {
@@ -152,18 +170,62 @@ async function retryStatusCheck() {
   statusErrorCount = 0;
   isTerminal = false;
   hideStatusErrorView();
-  await checkStatus();
+  await checkStatus(true);
   if (!isTerminal && !pollInterval) {
-    pollInterval = setInterval(checkStatus, 3000);
+    pollInterval = setInterval(() => checkStatus(false), currentPollRateMs);
   }
 }
 
-async function checkStatus() {
-  if (!currentInvoice || isTerminal || isPolling) return;
+function updateStatusBadge(order, isEn) {
+  const statusBadge = document.getElementById('statusBadgeDisplay');
+  if (!statusBadge) return;
+
+  statusBadge.style.background = '';
+  statusBadge.style.color = '';
+  statusBadge.style.borderColor = '';
+
+  const deliveredCount = Array.isArray(order.delivered_items) ? order.delivered_items.length : 0;
+  const fStatus = order.fulfillment_status || '';
+
+  if (fStatus === 'REFUNDED') {
+    statusBadge.className = 'payment-meta-badge status-refunded';
+    statusBadge.textContent = isEn ? 'Refunded' : 'Dana Direfund';
+  } else if (order.payment_status === 'PAID') {
+    if (fStatus === 'SUCCESS' || deliveredCount > 0) {
+      statusBadge.className = 'payment-meta-badge status-paid';
+      statusBadge.textContent = isEn ? 'Paid · Ready' : 'Lunas · Siap Dipakai';
+    } else {
+      statusBadge.className = 'payment-meta-badge status-processing';
+      statusBadge.textContent = isEn ? 'Paid · Preparing Order' : 'Lunas · Menyiapkan Pesanan';
+    }
+  } else if (order.payment_status === 'EXPIRED') {
+    statusBadge.className = 'payment-meta-badge status-expired';
+    statusBadge.textContent = isEn ? 'Expired' : 'Kedaluwarsa';
+  } else if (order.payment_status === 'CANCELLED') {
+    statusBadge.className = 'payment-meta-badge status-cancelled';
+    statusBadge.textContent = isEn ? 'Cancelled' : 'Dibatalkan';
+  } else {
+    statusBadge.className = 'payment-meta-badge status-pending';
+    statusBadge.textContent = isEn ? 'Awaiting Payment' : 'Menunggu Pembayaran';
+  }
+}
+
+function hideAllCashierViews() {
+  const ids = ['pendingView', 'successView', 'expiredView', 'cancelledView', 'refundedView'];
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+}
+
+async function checkStatus(force = false) {
+  if (!currentInvoice || isPolling || (!force && isTerminal)) return;
   isPolling = true;
 
   try {
-    const statusUrl = window.digimestApi ? window.digimestApi(`/api/orders/${encodeURIComponent(currentInvoice)}/status`) : `/api/orders/${encodeURIComponent(currentInvoice)}/status`;
+    const statusUrl = window.digimestApi
+      ? window.digimestApi(`/api/orders/${encodeURIComponent(currentInvoice)}/status`)
+      : `/api/orders/${encodeURIComponent(currentInvoice)}/status`;
     const res = await fetch(statusUrl, { cache: 'no-store' });
     if (!res.ok) throw new Error('Status request failed: HTTP ' + res.status);
 
@@ -171,40 +233,16 @@ async function checkStatus() {
     if (!json.success || !json.data) throw new Error('Status response invalid');
 
     const order = json.data;
+    currentOrderData = order;
     statusErrorCount = 0;
     hideStatusErrorView();
     updatePollStatusText();
 
-    currentClaimCode = order.claim_code || '';
-
-    // Update status badge di header
-    const statusBadge = document.getElementById('statusBadgeDisplay');
     const isEn = document.documentElement.lang === 'en';
-    if (statusBadge) {
-      if (order.payment_status === 'PAID') {
-        statusBadge.innerHTML = isEn ? '● Paid' : '● Lunas';
-        statusBadge.style.background = 'rgba(16, 185, 129, 0.15)';
-        statusBadge.style.color = '#34d399';
-        statusBadge.style.borderColor = 'rgba(16, 185, 129, 0.35)';
-      } else if (order.payment_status === 'EXPIRED') {
-        statusBadge.innerHTML = isEn ? '⌛ Expired' : '⌛ Kedaluwarsa';
-        statusBadge.style.background = 'rgba(239, 68, 68, 0.15)';
-        statusBadge.style.color = '#f87171';
-        statusBadge.style.borderColor = 'rgba(239, 68, 68, 0.35)';
-      } else if (order.payment_status === 'CANCELLED') {
-        statusBadge.innerHTML = isEn ? '✕ Cancelled' : '✕ Dibatalkan';
-        statusBadge.style.background = 'rgba(148, 163, 184, 0.15)';
-        statusBadge.style.color = '#94a3b8';
-        statusBadge.style.borderColor = 'rgba(148, 163, 184, 0.35)';
-      } else {
-        statusBadge.innerHTML = isEn ? '⏳ Awaiting Payment' : '⏳ Menunggu Pembayaran';
-        statusBadge.style.background = 'rgba(245, 158, 11, 0.15)';
-        statusBadge.style.color = '#fbbf24';
-        statusBadge.style.borderColor = 'rgba(245, 158, 11, 0.35)';
-      }
-    }
+    currentClaimCode = order.claim_code || '';
+    updateStatusBadge(order, isEn);
 
-    // Sync order state into browser's Pesanan Saya only when the snapshot changed
+    // Sync order state into local history only when snapshot changed
     const handler = getOrderHandler();
     if (handler) {
       const signature = [
@@ -242,21 +280,56 @@ async function checkStatus() {
       const emailDisplay = document.getElementById('buyerEmailDisplay');
       if (emailNotice && emailDisplay) {
         emailDisplay.textContent = order.customer_email;
-        emailNotice.style.display = 'block';
+        emailNotice.style.display = 'inline-flex';
       }
     }
 
-    // Check if Paid and Fulfilled
-    if (order.payment_status === 'PAID') {
+    if (order.fulfillment_status === 'REFUNDED') {
       isTerminal = true;
+      isServerTerminal = true;
       stopPolling();
       if (handler) handler.updateOrderStatus(order.invoice_number, 'PAID');
-      showSuccessView(order);
+      showRefundedView(order);
+      return;
+    }
+
+    if (order.payment_status === 'PAID') {
+      clearInterval(timerInterval);
+      timerInterval = null;
+      if (handler) handler.updateOrderStatus(order.invoice_number, 'PAID');
+
+      const items = Array.isArray(order.delivered_items) ? order.delivered_items : [];
+      const fStatus = order.fulfillment_status || '';
+      const isHoldOrManual = !!(
+        order.is_quota_out ||
+        fStatus === 'PENDING_MANUAL_DELIVERY' ||
+        fStatus === 'HOLD_PRICE_SPIKE' ||
+        fStatus === 'HOLD_INSUFFICIENT_BOT_BALANCE' ||
+        fStatus === 'FAILED'
+      );
+
+      if (items.length > 0 || fStatus === 'SUCCESS') {
+        isTerminal = true;
+        isServerTerminal = true;
+        stopPolling();
+        showSuccessView(order);
+      } else if (isHoldOrManual) {
+        isTerminal = false;
+        isServerTerminal = false;
+        showSuccessView(order);
+        resetPollingRate(10000);
+      } else {
+        isTerminal = false;
+        isServerTerminal = false;
+        showSuccessView(order);
+        resetPollingRate(5000);
+      }
       return;
     }
 
     if (order.payment_status === 'EXPIRED') {
       isTerminal = true;
+      isServerTerminal = true;
       stopPolling();
       if (handler) handler.updateOrderStatus(order.invoice_number, 'EXPIRED');
       showExpiredView();
@@ -265,15 +338,23 @@ async function checkStatus() {
 
     if (order.payment_status === 'CANCELLED') {
       isTerminal = true;
+      isServerTerminal = true;
       stopPolling();
       if (handler) handler.updateOrderStatus(order.invoice_number, 'CANCELLED');
       showCancelledView();
       return;
     }
 
-    // Render Pending View
+    // Active PENDING order
+    sawPendingInSession = true;
+    isTerminal = false;
+    isServerTerminal = false;
+    hideAllCashierViews();
+    const pendingView = document.getElementById('pendingView');
+    if (pendingView) pendingView.style.display = 'block';
+    const timerBox = document.querySelector('.timer-box-inline');
+    if (timerBox) timerBox.style.display = '';
     renderPendingView(order);
-
   } catch (err) {
     console.warn('Poll error:', err);
     statusErrorCount++;
@@ -290,8 +371,13 @@ async function checkStatus() {
 function renderPendingView(order) {
   currentOrderData = order;
   const isBinance = (order.payment_method === 'BINANCE_PAY' || order.payment_gateway === 'BINANCE');
-  const isBEP20 = (order.payment_gateway === 'USDT_BEP20' || order.payment_channel === 'BEP20' || order.payment_gateway === 'PAYMENTG_BEP20' || (order.payment_method === 'CRYPTO' && !isBinance));
-  
+  const isBEP20 = (
+    order.payment_gateway === 'USDT_BEP20' ||
+    order.payment_channel === 'BEP20' ||
+    order.payment_gateway === 'PAYMENTG_BEP20' ||
+    (order.payment_method === 'CRYPTO' && !isBinance)
+  );
+
   const qrisBox = document.getElementById('qrisPendingContainer');
   const binanceBox = document.getElementById('binancePendingContainer');
   const bep20Box = document.getElementById('bep20PendingContainer');
@@ -300,7 +386,6 @@ function renderPendingView(order) {
   const binanceVisual = document.getElementById('binanceVisualBox');
   const bep20Visual = document.getElementById('bep20VisualBox');
 
-  // Populate product info snippet
   const prodNameEl = document.getElementById('pendingProductName');
   if (prodNameEl && order.product_name) {
     prodNameEl.textContent = order.product_name;
@@ -421,7 +506,7 @@ function startCountdown(targetTime) {
   const timerText = document.getElementById('timerText');
 
   function update() {
-    const now = new Date().getTime();
+    const now = Date.now();
     const distance = targetTime - now;
 
     if (distance <= 0) {
@@ -436,7 +521,9 @@ function startCountdown(targetTime) {
     const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
     const seconds = Math.floor((distance % (1000 * 60)) / 1000);
 
-    timerText.textContent = `${minutes < 10 ? '0' : ''}${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+    if (timerText) {
+      timerText.textContent = `${minutes < 10 ? '0' : ''}${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+    }
   }
 
   update();
@@ -446,36 +533,37 @@ function startCountdown(targetTime) {
 }
 
 function showSuccessView(order) {
-  isTerminal = true;
-  stopPolling();
-  document.getElementById('pendingView').style.display = 'none';
-  document.getElementById('expiredView').style.display = 'none';
-  const cancelledView = document.getElementById('cancelledView');
-  if (cancelledView) cancelledView.style.display = 'none';
+  clearInterval(timerInterval);
+  timerInterval = null;
+  hideAllCashierViews();
+
   const successView = document.getElementById('successView');
-  successView.style.display = 'block';
+  if (successView) successView.style.display = 'block';
   const timerBox = document.querySelector('.timer-box-inline');
   if (timerBox) timerBox.style.display = 'none';
 
   const isEn = document.documentElement.lang === 'en';
-  document.getElementById('sProdName').textContent = order.product_name;
-  document.getElementById('sProdWarranty').textContent = order.warranty_info ? `🛡️ ${order.warranty_info}` : (isEn ? '🛡️ Store Warranty' : '🛡️ Garansi Toko');
+  updateStatusBadge(order, isEn);
+
+  const prodNameEl = document.getElementById('sProdName');
+  if (prodNameEl) prodNameEl.textContent = order.product_name || '-';
+
+  const warrantyEl = document.getElementById('sProdWarranty');
+  if (warrantyEl) {
+    warrantyEl.textContent = order.warranty_info || (isEn ? 'Store Warranty' : 'Garansi Toko');
+  }
 
   currentClaimCode = order.claim_code || '';
 
-  // Setup KARTU KODE AMBIL PESANAN & DIRECT LINK
   const paidCodeEl = document.getElementById('paidClaimCodeDisplay');
   if (paidCodeEl) {
     paidCodeEl.textContent = currentClaimCode || '-';
   }
 
   const directLinkEl = document.getElementById('paidDirectClaimLink');
-  if (currentClaimCode) {
+  if (directLinkEl && currentClaimCode) {
     const claimPath = isEn ? '/en/claim' : '/claim';
-    const directUrl = `${window.location.origin}${claimPath}?code=${encodeURIComponent(currentClaimCode)}`;
-    if (directLinkEl) {
-      directLinkEl.href = directUrl;
-    }
+    directLinkEl.href = `${window.location.origin}${claimPath}?code=${encodeURIComponent(currentClaimCode)}`;
   }
 
   const copyClaimBtn = document.getElementById('btnCopyClaimCode');
@@ -488,132 +576,214 @@ function showSuccessView(order) {
   if (order.customer_email) {
     const emailNotice = document.getElementById('emailNotice');
     if (emailNotice) {
-      emailNotice.style.background = 'rgba(16, 185, 129, 0.12)';
-      emailNotice.style.borderColor = 'rgba(16, 185, 129, 0.35)';
-      emailNotice.style.color = '#34d399';
-      emailNotice.innerHTML = isEn 
-        ? `✉️ Order pickup code & details have been sent to email: <strong style="color:var(--text-main);">${escapeHtml(order.customer_email)}</strong>`
-        : `✉️ Kode ambil pesanan & rincian telah dikirim ke email: <strong style="color:var(--text-main);">${escapeHtml(order.customer_email)}</strong>`;
-      emailNotice.style.display = 'block';
+      emailNotice.classList.add('is-paid');
+      emailNotice.style.background = '';
+      emailNotice.style.borderColor = '';
+      emailNotice.style.color = '';
+      emailNotice.innerHTML = isEn
+        ? `<span>Access code &amp; details sent to:</span> <strong>${escapeHtml(order.customer_email)}</strong>`
+        : `<span>Kode akses &amp; rincian dikirim ke:</span> <strong>${escapeHtml(order.customer_email)}</strong>`;
+      emailNotice.style.display = 'inline-flex';
     }
   }
 
-  deliveredKeys = order.delivered_items || [];
+  deliveredKeys = Array.isArray(order.delivered_items) ? order.delivered_items : [];
   const itemsContainer = document.getElementById('itemsContainer');
   const copyAllBtn = document.getElementById('copyAllKeysBtn');
+  const headerTitleEl = document.getElementById('successHeaderTitle');
+  const headerSubEl = document.getElementById('successHeaderSub');
+  const fStatus = order.fulfillment_status || '';
+  const isManualOrHold = !!(
+    order.is_quota_out ||
+    fStatus === 'PENDING_MANUAL_DELIVERY' ||
+    fStatus === 'HOLD_PRICE_SPIKE' ||
+    fStatus === 'HOLD_INSUFFICIENT_BOT_BALANCE' ||
+    fStatus === 'FAILED'
+  );
 
-  if (order.is_quota_out || order.fulfillment_status === 'HOLD_PRICE_SPIKE' || order.fulfillment_status === 'HOLD_INSUFFICIENT_BOT_BALANCE' || order.fulfillment_status === 'FAILED') {
+  if (isManualOrHold && deliveredKeys.length === 0) {
     if (copyAllBtn) copyAllBtn.style.display = 'none';
-    const isFailed = order.fulfillment_status === 'FAILED' || order.fulfillment_status === 'HOLD_INSUFFICIENT_BOT_BALANCE';
-    const title = isEn 
-      ? (isFailed ? 'Payment Verified — Preparing License Allocation' : 'Payment Verified — Waiting for Stock')
-      : (isFailed ? 'Pembayaran Sukses — Lisensi Sedang Disiapkan Admin' : 'Pembayaran Sukses — Menunggu Alokasi Stok');
+
+    if (headerTitleEl) {
+      headerTitleEl.textContent = isEn
+        ? 'Payment Verified — Order Being Prepared'
+        : 'Pembayaran Diterima — Pesanan Sedang Disiapkan';
+    }
+    if (headerSubEl) {
+      headerSubEl.textContent = isEn
+        ? 'Our support team handles manual allocation directly. Save your Access Code or contact support below.'
+        : 'Tim CS membantu penyiapan produk ini secara langsung. Simpan Kode Akses atau hubungi CS di bawah.';
+    }
+
+    const title = isEn
+      ? (fStatus === 'PENDING_MANUAL_DELIVERY' ? 'Manual Order Queue' : 'Waiting for Admin Allocation')
+      : (fStatus === 'PENDING_MANUAL_DELIVERY' ? 'Antrean Proses Admin' : 'Menunggu Alokasi Stok Admin');
     const defaultMsg = isEn
-      ? "Your payment was successfully received. The license for this order is currently being assigned by our admin team on priority queue (usually 5–15 mins). Your funds are 100% safe and protected! Click below to confirm directly with our Customer Support."
-      : "Pembayaran Anda telah sukses kami terima. Lisensi pesanan ini sedang disiapkan dan dialokasikan oleh tim admin dalam antrean prioritas (biasanya 5–15 menit). Dana Anda 100% aman dan terjamin! Klik tombol di bawah untuk konfirmasi langsung ke Customer Service kami.";
+      ? `Your payment for Invoice ${currentInvoice} has been confirmed. Admin will deliver your digital item shortly (typically 5–15 minutes). Contact Customer Support below if you need urgent help.`
+      : `Pembayaran untuk Invoice ${currentInvoice} sudah kami terima. Admin sedang menyiapkan produk Anda (umumnya 5–15 menit). Anda dapat langsung menghubungi CS di bawah.`;
 
     const supportMessage = isEn
-      ? `Hello Admin Digimest, I have completed payment for invoice ${currentInvoice} (${order.product_name || 'Product'}). Please assist with my license delivery.`
-      : `Halo Admin Digimest, saya sudah bayar Invoice ${currentInvoice} (${order.product_name || 'Produk'}). Mohon bantuan penerbitan lisensinya.`;
+      ? `Hello Digimest Support, I have completed payment for invoice ${currentInvoice} (${order.product_name || 'Product'}). Please assist with my order.`
+      : `Halo Admin Digimest, saya sudah bayar Invoice ${currentInvoice} (${order.product_name || 'Produk'}). Mohon bantuan penyiapan pesanan saya.`;
 
-    itemsContainer.innerHTML = `
-      <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 12px; padding: 18px; text-align: center;">
-        <div style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.76rem; font-weight: 800; color: #34d399; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); padding: 3px 10px; border-radius: 999px; margin-bottom: 10px;">
-          <span>🛡️</span> ${isEn ? 'FUNDS 100% SAFE • SYSTEM PRIORITY' : 'DANA 100% AMAN • PRIORITAS SISTEM'}
+    if (itemsContainer) {
+      itemsContainer.innerHTML = `
+        <div class="state-callout-box state-callout-warn">
+          <h3 class="state-callout-title">${title}</h3>
+          <p class="state-callout-body">${escapeHtml(order.quota_out_message || defaultMsg)}</p>
+          <div class="state-callout-actions">
+            <a href="#" target="_blank" rel="noopener noreferrer" class="btn-whatsapp-support" data-tele-cs data-support-message="${escapeHtml(supportMessage)}">
+              ${isEn ? 'Contact Support via WhatsApp' : 'Hubungi CS via WhatsApp'}
+            </a>
+          </div>
         </div>
-        <div style="font-weight: 700; color: #fbbf24; font-size: 1.05rem; margin-bottom: 8px;">${title}</div>
-        <p style="color: var(--text-muted); font-size: 0.85rem; line-height: 1.55; margin-bottom: 14px;">
-          ${escapeHtml(order.quota_out_message || defaultMsg)}
-        </p>
-        <a href="#" target="_blank" rel="noopener" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 0.88rem; font-weight: 700; color: #ffffff !important; background: linear-gradient(135deg, #25d366, #128c7e); border: none; border-radius: 8px; padding: 10px 20px; text-decoration: none; box-shadow: 0 4px 14px rgba(37, 211, 102, 0.32);" data-tele-cs data-support-message="${escapeHtml(supportMessage)}">
-          <span>💬 ${isEn ? 'Chat WhatsApp Support' : 'Hubungi Admin via WhatsApp'}</span> ➔
-        </a>
-      </div>
-    `;
-    showToast(isEn ? 'Payment Verified — Processing License' : 'Pembayaran Sukses — Lisensi Sedang Diproses');
+      `;
+    }
+
+    window.DigimestSupport?.refresh?.();
+
+    if (!hasShownPaidToast && sawPendingInSession) {
+      hasShownPaidToast = true;
+      showToast(isEn ? 'Payment confirmed — preparing order.' : 'Pembayaran diterima — pesanan sedang disiapkan.');
+    }
     return;
   }
 
   if (deliveredKeys.length === 0) {
-    itemsContainer.innerHTML = `
-      <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 10px; padding: 12px; color: #fbbf24; font-size: 0.85rem; line-height: 1.45;">
-        ${isEn
-          ? 'Payment verified! Your license is being generated by the system queue in 1–2 minutes. Please wait a moment or keep your Pickup Code saved.'
-          : 'Pembayaran sukses terverifikasi! Lisensi Anda sedang digenerate oleh antrean sistem dalam 1–2 menit. Mohon tunggu sebentar atau simpan Kode Pengambilan di samping.'}
-      </div>
-    `;
+    if (copyAllBtn) copyAllBtn.style.display = 'none';
+    if (headerTitleEl) {
+      headerTitleEl.textContent = isEn
+        ? 'Payment Verified — Preparing Credentials'
+        : 'Pembayaran Diterima — Menyiapkan Lisensi';
+    }
+    if (headerSubEl) {
+      headerSubEl.textContent = isEn
+        ? 'This page automatically checks for delivery every few seconds.'
+        : 'Halaman ini memeriksa ketersediaan lisensi secara otomatis.';
+    }
+    if (itemsContainer) {
+      itemsContainer.innerHTML = `
+        <div class="state-callout-box state-callout-warn">
+          <h3 class="state-callout-title">${isEn ? 'Processing System Queue' : 'Memproses Antrean Pengiriman'}</h3>
+          <p class="state-callout-body">
+            ${isEn
+              ? 'Payment verified. Your license is being generated in the delivery queue (usually 1–2 minutes). Keep this tab open or save your Access Code.'
+              : 'Pembayaran telah terverifikasi. Lisensi Anda sedang diambil dari antrean sistem (1–2 menit). Anda dapat menunggu di halaman ini atau simpan Kode Akses di samping.'}
+          </p>
+        </div>
+      `;
+    }
   } else {
-    if (copyAllBtn) copyAllBtn.style.display = 'inline-block';
-    itemsContainer.innerHTML = deliveredKeys.map(item => `
-      <div class="license-item-box">
-        <span>${escapeHtml(item)}</span>
-        <button type="button" class="copy-mini-btn" data-copy="${escapeHtml(item)}">${isEn ? 'Copy' : 'Salin'}</button>
-      </div>
-    `).join('');
+    if (headerTitleEl) {
+      headerTitleEl.textContent = isEn
+        ? 'Payment Successful — Your Order is Ready'
+        : 'Pembayaran Berhasil — Pesanan Anda Siap';
+    }
+    if (headerSubEl) {
+      headerSubEl.textContent = isEn
+        ? 'Copy your delivered credentials below and store them in a safe place.'
+        : 'Salin rincian lisensi di bawah dan simpan data akses Anda.';
+    }
+    if (copyAllBtn) copyAllBtn.style.display = 'inline-flex';
+    if (itemsContainer) {
+      itemsContainer.innerHTML = `<div class="license-list-stack">${deliveredKeys.map(item => `
+        <div class="license-item-box">
+          <span>${escapeHtml(item)}</span>
+          <button type="button" class="copy-mini-btn" data-copy="${escapeHtml(item)}">${isEn ? 'Copy' : 'Salin'}</button>
+        </div>
+      `).join('')}</div>`;
+    }
   }
 
   const existingTx = document.getElementById('successTxHashRow');
   if (existingTx) existingTx.remove();
 
   const isBinanceOrder = (order.payment_method === 'BINANCE_PAY' || order.payment_gateway === 'BINANCE');
-  const isBEP20Order = (order.payment_gateway === 'USDT_BEP20' || order.payment_channel === 'BEP20' || order.payment_gateway === 'PAYMENTG_BEP20' || order.payment_method === 'USDT' || (order.payment_method === 'CRYPTO' && !isBinanceOrder));
+  const isBEP20Order = (
+    order.payment_gateway === 'USDT_BEP20' ||
+    order.payment_channel === 'BEP20' ||
+    order.payment_gateway === 'PAYMENTG_BEP20' ||
+    order.payment_method === 'USDT' ||
+    (order.payment_method === 'CRYPTO' && !isBinanceOrder)
+  );
 
-  // ONLY render blockchain tx hash for genuine BSC on-chain transactions (BEP-20)
-  if (isBEP20Order && order.tx_hash && typeof order.tx_hash === 'string' && order.tx_hash.toLowerCase().startsWith('0x') && order.tx_hash.length >= 60) {
-    const txRow = document.createElement('div');
-    txRow.id = 'successTxHashRow';
-    txRow.style.cssText = 'background: rgba(240, 185, 11, 0.08); border: 1px solid rgba(240, 185, 11, 0.25); border-radius: 10px; padding: 10px 14px; margin-top: 1rem; font-size: 0.8rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; text-align: left;';
-    txRow.innerHTML = `
-      <div style="display: flex; align-items: center; gap: 6px;">
-        <span>🟡</span>
-        <span style="color: #94a3b8;">${isEn ? 'Blockchain Tx Hash (BSC):' : 'Hash Transaksi Blockchain (BSC):'}</span>
-      </div>
-      <a href="https://bscscan.com/tx/${encodeURIComponent(order.tx_hash)}" target="_blank" rel="noopener noreferrer" style="color: #f0b90b; font-family: var(--font-mono); font-weight: 700; text-decoration: underline; font-size: 0.78rem;" title="${escapeHtml(order.tx_hash)}">
-        ${escapeHtml(order.tx_hash.slice(0, 10))}...${escapeHtml(order.tx_hash.slice(-8))} ↗
-      </a>
-    `;
-    itemsContainer.parentNode.appendChild(txRow);
-  } else if (isBinanceOrder && order.binance_tx_id && order.binance_tx_id !== 'MANUAL_ADMIN_CONFIRMATION' && !order.binance_tx_id.startsWith('sbx_')) {
-    // For Binance Pay: display internal merchant/binance transaction ID cleanly without blockchain link
-    const txRow = document.createElement('div');
-    txRow.id = 'successTxHashRow';
-    txRow.style.cssText = 'background: rgba(240, 185, 11, 0.08); border: 1px solid rgba(240, 185, 11, 0.25); border-radius: 10px; padding: 10px 14px; margin-top: 1rem; font-size: 0.8rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; text-align: left;';
-    txRow.innerHTML = `
-      <div style="display: flex; align-items: center; gap: 6px;">
-        <span>🟡</span>
-        <span style="color: #94a3b8;">${isEn ? 'Binance Order Ref:' : 'Referensi Transaksi Binance:'}</span>
-      </div>
-      <span style="color: #f0b90b; font-family: var(--font-mono); font-weight: 700; font-size: 0.78rem;">
-        ${escapeHtml(order.binance_tx_id)}
-      </span>
-    `;
-    itemsContainer.parentNode.appendChild(txRow);
+  if (itemsContainer && itemsContainer.parentNode) {
+    if (isBEP20Order && order.tx_hash && typeof order.tx_hash === 'string' && order.tx_hash.toLowerCase().startsWith('0x') && order.tx_hash.length >= 60) {
+      const txRow = document.createElement('div');
+      txRow.id = 'successTxHashRow';
+      txRow.className = 'tx-hash-row';
+      txRow.innerHTML = `
+        <span>${isEn ? 'Blockchain Tx Hash (BSC):' : 'Hash Transaksi Blockchain (BSC):'}</span>
+        <a href="https://bscscan.com/tx/${encodeURIComponent(order.tx_hash)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(order.tx_hash)}">
+          ${escapeHtml(order.tx_hash.slice(0, 10))}...${escapeHtml(order.tx_hash.slice(-8))}
+        </a>
+      `;
+      itemsContainer.parentNode.appendChild(txRow);
+    } else if (isBinanceOrder && order.binance_tx_id && order.binance_tx_id !== 'MANUAL_ADMIN_CONFIRMATION' && !order.binance_tx_id.startsWith('sbx_')) {
+      const txRow = document.createElement('div');
+      txRow.id = 'successTxHashRow';
+      txRow.className = 'tx-hash-row';
+      txRow.innerHTML = `
+        <span>${isEn ? 'Binance Order Ref:' : 'Referensi Transaksi Binance:'}</span>
+        <span style="font-family: var(--font-mono); font-weight: 700;">${escapeHtml(order.binance_tx_id)}</span>
+      `;
+      itemsContainer.parentNode.appendChild(txRow);
+    }
   }
 
-  showToast(isEn ? 'Payment Successful! 🎉' : 'Pembayaran Berhasil! 🎉');
+  if (!hasShownPaidToast && sawPendingInSession && deliveredKeys.length > 0) {
+    hasShownPaidToast = true;
+    showToast(isEn ? 'Payment successful. License ready.' : 'Pembayaran berhasil. Lisensi siap digunakan.');
+  }
 }
 
+function showRefundedView(order) {
+  isTerminal = true;
+  isServerTerminal = true;
+  stopPolling();
+  hideAllCashierViews();
+
+  const isEn = document.documentElement.lang === 'en';
+  updateStatusBadge(order, isEn);
+
+  const timerBox = document.querySelector('.timer-box-inline');
+  if (timerBox) timerBox.style.display = 'none';
+
+  const refundedView = document.getElementById('refundedView');
+  if (refundedView) {
+    const csLink = refundedView.querySelector('[data-tele-cs]');
+    if (csLink) {
+      const msg = isEn
+        ? `Hello Digimest, I have a question regarding refunded order ${currentInvoice}.`
+        : `Halo Digimest, saya ingin bertanya mengenai dana refund pesanan ${currentInvoice}.`;
+      csLink.setAttribute('data-support-message', msg);
+    }
+    refundedView.style.display = 'flex';
+  }
+  window.DigimestSupport?.refresh?.();
+}
 
 function showExpiredView() {
   isTerminal = true;
   stopPolling();
-  document.getElementById('pendingView').style.display = 'none';
-  document.getElementById('successView').style.display = 'none';
-  const cancelledView = document.getElementById('cancelledView');
-  if (cancelledView) cancelledView.style.display = 'none';
-  document.getElementById('expiredView').style.display = 'block';
+  hideAllCashierViews();
+  const isEn = document.documentElement.lang === 'en';
+  updateStatusBadge({ payment_status: 'EXPIRED' }, isEn);
+  const expView = document.getElementById('expiredView');
+  if (expView) expView.style.display = 'flex';
   const timerText = document.getElementById('timerText');
   if (timerText) timerText.textContent = '00:00';
 }
 
 function showCancelledView() {
   isTerminal = true;
+  isServerTerminal = true;
   stopPolling();
-  document.getElementById('pendingView').style.display = 'none';
-  document.getElementById('successView').style.display = 'none';
-  document.getElementById('expiredView').style.display = 'none';
-  const cancelledView = document.getElementById('cancelledView');
-  if (cancelledView) cancelledView.style.display = 'block';
+  hideAllCashierViews();
+  const isEn = document.documentElement.lang === 'en';
+  updateStatusBadge({ payment_status: 'CANCELLED' }, isEn);
+  const canView = document.getElementById('cancelledView');
+  if (canView) canView.style.display = 'flex';
   const timerBox = document.querySelector('.timer-box-inline');
   if (timerBox) timerBox.style.display = 'none';
 }
@@ -635,10 +805,10 @@ async function confirmCancelOrder() {
   }
 
   try {
-    const cancelUrl = window.digimestApi ? window.digimestApi(`/api/orders/${encodeURIComponent(currentInvoice)}/cancel`) : `/api/orders/${encodeURIComponent(currentInvoice)}/cancel`;
-    const res = await fetch(cancelUrl, {
-      method: 'POST'
-    });
+    const cancelUrl = window.digimestApi
+      ? window.digimestApi(`/api/orders/${encodeURIComponent(currentInvoice)}/cancel`)
+      : `/api/orders/${encodeURIComponent(currentInvoice)}/cancel`;
+    const res = await fetch(cancelUrl, { method: 'POST' });
     const json = await res.json();
 
     if (!json.success) {
@@ -652,6 +822,7 @@ async function confirmCancelOrder() {
 
     closeCancelModal();
     isTerminal = true;
+    isServerTerminal = true;
     stopPolling();
 
     const handler = getOrderHandler();
@@ -660,7 +831,7 @@ async function confirmCancelOrder() {
     }
 
     showCancelledView();
-    showToast(isEn ? 'Order cancelled successfully. ✕' : 'Pesanan berhasil dibatalkan. ✕');
+    showToast(isEn ? 'Order cancelled.' : 'Pesanan berhasil dibatalkan.');
   } catch (err) {
     showToast((isEn ? 'Connection error: ' : 'Koneksi terputus: ') + err.message);
     if (btn) {
@@ -670,22 +841,26 @@ async function confirmCancelOrder() {
   }
 }
 
-// "Saya Sudah Bayar" instant trigger (dynamically handles either pending or expired late button)
 async function triggerManualCheck(e) {
   const isEn = document.documentElement.lang === 'en';
   const targetBtn = (e && e.currentTarget) ? e.currentTarget : document.getElementById('btnManualCheck');
   if (!currentInvoice) return;
 
-  const spinner = document.getElementById('manualCheckSpinner');
-  const icon = document.getElementById('manualCheckIcon');
-  const textEl = document.getElementById('manualCheckText');
+  const isMainCheckBtn = targetBtn && targetBtn.id === 'btnManualCheck';
+  const spinner = isMainCheckBtn ? document.getElementById('manualCheckSpinner') : null;
+  const icon = isMainCheckBtn ? document.getElementById('manualCheckIcon') : null;
+  const textEl = isMainCheckBtn ? document.getElementById('manualCheckText') : null;
+
+  if (targetBtn && !targetBtn.dataset.origLabel) {
+    targetBtn.dataset.origLabel = textEl ? textEl.textContent : targetBtn.textContent.trim();
+  }
 
   if (spinner) spinner.style.display = 'inline-block';
   if (icon) icon.style.display = 'none';
   if (textEl) {
-    textEl.textContent = isEn ? 'Checking payment mutation...' : 'Memeriksa mutasi pembayaran...';
+    textEl.textContent = isEn ? 'Checking payment status...' : 'Memeriksa status pembayaran...';
   } else if (targetBtn) {
-    targetBtn.innerText = isEn ? 'Checking payment mutation...' : 'Memeriksa mutasi pembayaran...';
+    targetBtn.textContent = isEn ? 'Checking payment status...' : 'Memeriksa status pembayaran...';
   }
 
   if (targetBtn) {
@@ -693,34 +868,38 @@ async function triggerManualCheck(e) {
   }
 
   try {
-    const checkUrl = window.digimestApi ? window.digimestApi(`/api/orders/${encodeURIComponent(currentInvoice)}/check`) : `/api/orders/${encodeURIComponent(currentInvoice)}/check`;
-    const res = await fetch(checkUrl, {
-      method: 'POST'
-    });
+    const checkUrl = window.digimestApi
+      ? window.digimestApi(`/api/orders/${encodeURIComponent(currentInvoice)}/check`)
+      : `/api/orders/${encodeURIComponent(currentInvoice)}/check`;
+    const res = await fetch(checkUrl, { method: 'POST' });
     const json = await res.json();
-    if (json.success && json.data) {
-      if (json.data.payment_status === 'PAID') {
-        const handler = getOrderHandler();
-        if (handler) handler.updateOrderStatus(currentInvoice, 'PAID');
-        showSuccessView(json.data);
-        return;
-      }
+
+    await checkStatus(true);
+
+    if (json.success && json.data && json.data.payment_status === 'PAID') {
+      return;
     }
-    // Perform full status poll update
-    await checkStatus();
-    showToast(json.message || (isEn ? 'Payment not detected yet. Please wait 10-30 seconds.' : 'Mutasi belum terdeteksi. Silakan tunggu 10-30 detik.'));
+
+    showToast(
+      json.message ||
+        (isEn
+          ? 'Payment not detected yet. Please wait 10–30 seconds and try again.'
+          : 'Pembayaran belum terdeteksi. Silakan tunggu 10–30 detik lalu coba lagi.')
+    );
   } catch (err) {
-    showToast((isEn ? 'Failed to check payment: ' : 'Gagal memeriksa mutasi: ') + err.message);
+    showToast((isEn ? 'Failed to check payment: ' : 'Gagal memeriksa status: ') + err.message);
   } finally {
-    // Cooldown 4 seconds to match server throttle
     clearTimeout(manualCheckTimer);
     manualCheckTimer = setTimeout(() => {
       if (spinner) spinner.style.display = 'none';
       if (icon) icon.style.display = 'inline-block';
+      const restoreLabel =
+        (targetBtn && targetBtn.dataset.origLabel) ||
+        (isEn ? 'I Have Paid (Check Status)' : 'Saya Sudah Bayar (Cek Status)');
       if (textEl) {
-        textEl.textContent = isEn ? 'I Have Paid (Check Status Now)' : 'Saya Sudah Bayar (Cek Mutasi Sekarang)';
+        textEl.textContent = restoreLabel;
       } else if (targetBtn) {
-        targetBtn.innerText = isEn ? '⚡ Check Status' : '⚡ Periksa Status';
+        targetBtn.textContent = restoreLabel;
       }
       if (targetBtn) {
         targetBtn.disabled = false;
@@ -733,7 +912,7 @@ function downloadQrisImage() {
   const qrisImg = document.getElementById('qrisImage');
   const isEn = document.documentElement.lang === 'en';
   if (!qrisImg || !qrisImg.src) {
-    showToast(isEn ? 'QR image not ready yet' : 'Gambar QR belum siap diunduh');
+    showToast(isEn ? 'QR image not ready yet.' : 'Gambar QR belum siap diunduh.');
     return;
   }
 
@@ -751,10 +930,9 @@ function downloadQrisImage() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast(isEn ? 'QRIS image downloaded! 📥' : 'Gambar QRIS berhasil diunduh! 📥');
+      showToast(isEn ? 'QRIS image downloaded.' : 'Gambar QRIS berhasil diunduh.');
     })
     .catch(() => {
-      // Fallback via in-memory canvas
       try {
         const canvas = document.createElement('canvas');
         canvas.width = qrisImg.naturalWidth || 250;
@@ -771,7 +949,7 @@ function downloadQrisImage() {
             a.click();
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
-            showToast(isEn ? 'QRIS image downloaded! 📥' : 'Gambar QRIS berhasil diunduh! 📥');
+            showToast(isEn ? 'QRIS image downloaded.' : 'Gambar QRIS berhasil diunduh.');
           } else {
             window.open(qrisImg.src, '_blank');
           }
@@ -790,7 +968,11 @@ function copyAllKeys() {
 function escapeHtml(str) {
   if (!str) return '';
   return String(str).replace(/[&<>'"]/g, tag => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;'
   }[tag] || tag));
 }
 
@@ -802,7 +984,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('copyAllKeysBtn')?.addEventListener('click', copyAllKeys);
   document.getElementById('btnDownloadQris')?.addEventListener('click', downloadQrisImage);
 
-  // Copy button for QRIS
   document.getElementById('btnCopyQrisAmount')?.addEventListener('click', (e) => {
     const el = document.getElementById('totalAmountText');
     if (el) {
@@ -813,7 +994,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Copy buttons for Binance Pay
   document.getElementById('btnCopyCryptoAmount')?.addEventListener('click', (e) => {
     const el = document.getElementById('cryptoAmountDisplay');
     if (el) copyWithFeedback(el.textContent.trim(), e.currentTarget);
@@ -823,7 +1003,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (el) copyWithFeedback(el.textContent.trim(), e.currentTarget);
   });
 
-  // Copy buttons for USDT BEP-20
   document.getElementById('btnCopyBep20Amount')?.addEventListener('click', (e) => {
     const el = document.getElementById('bep20AmountDisplay');
     if (el) copyWithFeedback(el.textContent.trim(), e.currentTarget);
@@ -833,7 +1012,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (el) copyWithFeedback(el.textContent.trim(), e.currentTarget);
   });
 
-  // Cancel order modal handlers
   document.getElementById('btnCancelOrder')?.addEventListener('click', openCancelModal);
   document.getElementById('btnDismissCancelModal')?.addEventListener('click', closeCancelModal);
   document.getElementById('btnConfirmCancelAction')?.addEventListener('click', confirmCancelOrder);
@@ -841,25 +1019,23 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.id === 'cancelConfirmModal') closeCancelModal();
   });
 
-  // Pause polling when tab is hidden, resume when tab is active
+  // Pause polling when tab is hidden; check once immediately on return when not finalized on server
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) {
       clearInterval(pollInterval);
       pollInterval = null;
       return;
     }
-    const isPending = document.getElementById('pendingView')?.style.display !== 'none';
-    if (currentInvoice && isPending && !isTerminal) {
+    if (currentInvoice && !isServerTerminal) {
       clearInterval(pollInterval);
       pollInterval = null;
-      await checkStatus();
+      await checkStatus(true);
       if (!isTerminal && !pollInterval) {
-        pollInterval = setInterval(checkStatus, 3000);
+        pollInterval = setInterval(() => checkStatus(false), currentPollRateMs);
       }
     }
   });
 
-  // Copy buttons inside the delivered-license list (data attribute, no inline JS)
   document.getElementById('itemsContainer')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.copy-mini-btn[data-copy]');
     if (!btn) return;
@@ -868,7 +1044,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('btnRetryStatus')?.addEventListener('click', retryStatusCheck);
 
-  // Reactive Currency Switcher Listener for Payment Page
   window.addEventListener('currencychange', () => {
     if (currentOrderData) {
       renderPendingView(currentOrderData);

@@ -1,4 +1,4 @@
-// Digimest License Claim Engine
+// Digimest Order Tracker & License Claim Engine
 
 function showToast(msg) {
   const toast = document.getElementById('toast');
@@ -8,29 +8,42 @@ function showToast(msg) {
   setTimeout(() => toast.classList.remove('show'), 2500);
 }
 
-function copyText(text) {
+function copyText(text, btnEl) {
+  const isEn = (document.documentElement && document.documentElement.lang === 'en') || (window.location.pathname.startsWith('/en'));
   if (window.DigimestUtils && typeof window.DigimestUtils.copyText === 'function') {
     window.DigimestUtils.copyText(text);
-    return;
+  } else if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      showToast(isEn ? 'Copied to clipboard.' : 'Berhasil disalin ke clipboard.');
+    }).catch(() => {
+      showToast(isEn ? 'Failed to copy.' : 'Gagal menyalin.');
+    });
+  } else {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(isEn ? 'Copied to clipboard.' : 'Berhasil disalin ke clipboard.');
+    } catch (e) {
+      showToast(isEn ? 'Failed to copy.' : 'Gagal menyalin.');
+    }
   }
-  const isEn = (document.documentElement && document.documentElement.lang === 'en') || (window.location.pathname.startsWith('/en'));
-  if (!navigator.clipboard || !navigator.clipboard.writeText) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); } catch (e) {}
-    document.body.removeChild(ta);
-    showToast(isEn ? 'Copied to clipboard!' : 'Berhasil disalin!');
-    return;
+
+  if (btnEl) {
+    const orig = btnEl.dataset.origLabel || btnEl.textContent;
+    btnEl.dataset.origLabel = orig;
+    btnEl.classList.add('copied');
+    btnEl.textContent = isEn ? 'Copied' : 'Tersalin';
+    setTimeout(() => {
+      btnEl.classList.remove('copied');
+      btnEl.textContent = orig;
+    }, 1500);
   }
-  navigator.clipboard.writeText(text).then(() => {
-    showToast(isEn ? 'Copied to clipboard! 📋' : 'Berhasil disalin! 📋');
-  }).catch(() => {
-    showToast(isEn ? 'Failed to copy.' : 'Gagal menyalin.');
-  });
 }
 
 async function doClaim(queryCode) {
@@ -46,7 +59,9 @@ async function doClaim(queryCode) {
   if (resultBox) resultBox.style.display = 'none';
 
   try {
-    const claimUrl = window.digimestApi ? window.digimestApi(`/api/claim?code=${encodeURIComponent(queryCode)}`) : `/api/claim?code=${encodeURIComponent(queryCode)}`;
+    const claimUrl = window.digimestApi
+      ? window.digimestApi(`/api/claim?code=${encodeURIComponent(queryCode)}`)
+      : `/api/claim?code=${encodeURIComponent(queryCode)}`;
     const res = await fetch(claimUrl);
     const data = await res.json();
 
@@ -55,11 +70,11 @@ async function doClaim(queryCode) {
     if (!res.ok || !data.success) {
       if (errBox) {
         const notFoundText = isEn ? 'Order with that code was not found.' : 'Pesanan dengan kode tersebut tidak ditemukan.';
-        const backText = isEn ? '← Back to Store Catalog' : '← Kembali ke Katalog Toko';
+        const backText = isEn ? 'Back to Store Catalog' : 'Kembali ke Katalog Toko';
         errBox.innerHTML = `
           <div>${escapeHtml(data.error || notFoundText)}</div>
-          <div style="margin-top: 10px;">
-            <a href="${catalogUrl}" style="color: #60a5fa; text-decoration: underline; font-weight: 600; font-size: 0.82rem;">${backText}</a>
+          <div style="margin-top: 8px;">
+            <a href="${catalogUrl}">${backText}</a>
           </div>
         `;
         errBox.style.display = 'block';
@@ -72,11 +87,11 @@ async function doClaim(queryCode) {
     if (loading) loading.style.display = 'none';
     if (errBox) {
       const connFailText = isEn ? 'Connection failed: ' : 'Koneksi gagal: ';
-      const backText = isEn ? '← Back to Store Catalog' : '← Kembali ke Katalog Toko';
+      const backText = isEn ? 'Back to Store Catalog' : 'Kembali ke Katalog Toko';
       errBox.innerHTML = `
         <div>${connFailText}${escapeHtml(err.message)}</div>
-        <div style="margin-top: 10px;">
-          <a href="${catalogUrl}" style="color: #60a5fa; text-decoration: underline; font-weight: 600; font-size: 0.82rem;">${backText}</a>
+        <div style="margin-top: 8px;">
+          <a href="${catalogUrl}">${backText}</a>
         </div>
       `;
       errBox.style.display = 'block';
@@ -86,9 +101,8 @@ async function doClaim(queryCode) {
 
 function renderClaimResult(data) {
   const resultBox = document.getElementById('claimResult');
-  if (resultBox) resultBox.style.display = 'block';
+  if (resultBox) resultBox.style.display = 'flex';
 
-  // Sync to local order history
   const orderHandler = window.DigimestOrders || window.StoreKuOrders || window.DigihubOrders;
   if (orderHandler && data.invoice_number) {
     try {
@@ -111,196 +125,208 @@ function renderClaimResult(data) {
     }
   }
 
-  const prodNameEl = document.getElementById('resProductName');
-  if (prodNameEl) {
-    prodNameEl.textContent = `${data.product_name || 'Produk Digital'} (${data.quantity || 1} item)`;
-  }
-
-  const invoiceEl = document.getElementById('resInvoice');
-  const isEn = (document.documentElement && document.documentElement.lang === 'en') ||
-               (window.location.pathname.startsWith('/en'));
+  const isEn = (document.documentElement && document.documentElement.lang === 'en') || (window.location.pathname.startsWith('/en'));
   const catalogUrl = isEn ? '/en/' : '/';
   const paymentPath = isEn ? '/en/payment' : '/payment';
 
+  const prodNameEl = document.getElementById('resProductName');
+  if (prodNameEl) {
+    prodNameEl.textContent = `${data.product_name || (isEn ? 'Digital Product' : 'Produk Digital')} (${data.quantity || 1} item)`;
+  }
+
+  const invoiceEl = document.getElementById('resInvoice');
   if (invoiceEl) {
     invoiceEl.textContent = data.claim_code
-      ? `Invoice: ${data.invoice_number} | ${isEn ? 'Order Reference' : 'Kode Pesanan'}: ${data.claim_code}`
+      ? `Invoice: ${data.invoice_number} · ${isEn ? 'Access Code' : 'Kode Akses'}: ${data.claim_code}`
       : `Invoice: ${data.invoice_number}`;
   }
 
   const statusBadge = document.getElementById('resStatusBadge');
-  const isRefunded = data.fulfillment_status === 'REFUNDED';
+  const items = Array.isArray(data.delivered_items) ? data.delivered_items : [];
+  const fStatus = data.fulfillment_status || '';
+  const isRefunded = fStatus === 'REFUNDED';
   const isExpired = data.payment_status === 'EXPIRED';
   const isCancelled = data.payment_status === 'CANCELLED';
   const isCrypto = (data.payment_gateway === 'BINANCE_PAY' || data.payment_gateway === 'USDT_BEP20' || data.payment_method === 'CRYPTO' || data.payment_method === 'BINANCE_PAY');
+  const isHoldOrManual = !!(
+    data.is_quota_out ||
+    fStatus === 'PENDING_MANUAL_DELIVERY' ||
+    fStatus === 'HOLD_PRICE_SPIKE' ||
+    fStatus === 'HOLD_INSUFFICIENT_BOT_BALANCE' ||
+    fStatus === 'FAILED'
+  );
 
   if (statusBadge) {
-    // Reset any custom inline style colors from previous renders
     statusBadge.style.color = '';
     statusBadge.style.borderColor = '';
+    statusBadge.style.background = '';
 
     if (isRefunded) {
-      statusBadge.className = 'badge badge-region';
-      statusBadge.style.color = '#94a3b8';
-      statusBadge.style.borderColor = 'rgba(148, 163, 184, 0.4)';
-      statusBadge.textContent = isEn ? '● REFUNDED' : '● DANA DIREFUND';
+      statusBadge.className = 'payment-meta-badge status-refunded';
+      statusBadge.textContent = isEn ? 'Refunded' : 'Dana Direfund';
     } else if (isExpired) {
-      statusBadge.className = 'badge badge-stock empty';
-      statusBadge.textContent = isEn ? '● INVOICE EXPIRED' : '● TAGIHAN KADALUARSA';
+      statusBadge.className = 'payment-meta-badge status-expired';
+      statusBadge.textContent = isEn ? 'Expired' : 'Kedaluwarsa';
     } else if (isCancelled) {
-      statusBadge.className = 'badge badge-stock empty';
-      statusBadge.textContent = isEn ? '● ORDER CANCELLED' : '● ORDER DIBATALKAN';
+      statusBadge.className = 'payment-meta-badge status-cancelled';
+      statusBadge.textContent = isEn ? 'Cancelled' : 'Dibatalkan';
     } else if (data.payment_status === 'PAID') {
-      statusBadge.className = 'badge badge-stock';
-      statusBadge.textContent = isEn ? '● COMPLETED / READY' : '● PEMBAYARAN LUNAS (SIAP PAKAI)';
+      if (fStatus === 'SUCCESS' || (items.length > 0 && !isHoldOrManual)) {
+        statusBadge.className = 'payment-meta-badge status-paid';
+        statusBadge.textContent = isEn ? 'Paid · Ready' : 'Lunas · Siap Dipakai';
+      } else {
+        statusBadge.className = 'payment-meta-badge status-processing';
+        statusBadge.textContent = isEn ? 'Paid · Preparing Order' : 'Lunas · Menyiapkan Pesanan';
+      }
     } else {
-      statusBadge.className = 'badge badge-region';
-      statusBadge.textContent = isEn ? '● AWAITING PAYMENT' : '● MENUNGGU PEMBAYARAN';
+      statusBadge.className = 'payment-meta-badge status-pending';
+      statusBadge.textContent = isEn ? 'Awaiting Payment' : 'Menunggu Pembayaran';
     }
   }
 
   const itemsContainer = document.getElementById('resItemsContainer');
-  const items = data.delivered_items || [];
-
   if (itemsContainer) {
     if (isRefunded) {
+      const msg = isEn
+        ? `Hello Digimest Support, I have a question about refunded order ${data.invoice_number || ''}.`
+        : `Halo Digimest, saya ingin menanyakan pesanan refund ${data.invoice_number || ''}.`;
       itemsContainer.innerHTML = `
-        <div style="background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px; padding: 16px; text-align: center;">
-          <div style="font-size: 1.8rem; margin-bottom: 6px;">💸</div>
-          <div style="font-weight: 700; color: #cbd5e1; font-size: 1rem; margin-bottom: 6px;">${isEn ? 'Transaction Refunded' : 'Dana Transaksi Telah Direfund'}</div>
-          <p style="color: var(--text-muted); font-size: 0.85rem; line-height: 1.5; margin-bottom: 12px;">
-            ${isEn ? 'This order was resolved with a refund by admin. If you have questions, please contact our support.' : 'Pesanan ini telah diselesaikan dengan pengembalian dana (refund) oleh admin. Jika ada pertanyaan, hubungi CS kami.'}
+        <div class="state-callout-box state-callout-neutral">
+          <h3 class="state-callout-title">${isEn ? 'Order Refunded' : 'Dana Pesanan Telah Direfund'}</h3>
+          <p class="state-callout-body">
+            ${isEn
+              ? 'This order was resolved with a refund by our admin team. Contact Customer Support below if you need more information.'
+              : 'Pesanan ini telah diselesaikan dengan pengembalian dana (refund) oleh tim admin. Hubungi CS bila membutuhkan bantuan.'}
           </p>
-          <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
-            <a href="${catalogUrl}" class="btn-buy" style="text-decoration: none; padding: 6px 16px; font-size: 0.82rem;">${isEn ? 'Store Catalog ➔' : 'Katalog Toko ➔'}</a>
-            <a href="#" target="_blank" rel="noopener" class="btn-nav" style="text-decoration: none; padding: 6px 14px; font-size: 0.82rem;" data-tele-cs>${isEn ? 'WhatsApp Support' : 'Hubungi CS WhatsApp'}</a>
+          <div class="state-callout-actions">
+            <a href="${catalogUrl}" class="btn-buy">${isEn ? 'Store Catalog' : 'Katalog Toko'}</a>
+            <a href="#" target="_blank" rel="noopener noreferrer" class="btn-secondary-ink" data-tele-cs data-support-message="${escapeHtml(msg)}">${isEn ? 'WhatsApp Support' : 'Hubungi CS'}</a>
           </div>
         </div>
       `;
     } else if (isExpired) {
       itemsContainer.innerHTML = `
-        <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 12px; padding: 16px; text-align: center;">
-          <div style="font-size: 1.8rem; margin-bottom: 6px;">⌛</div>
-          <div style="font-weight: 700; color: #f87171; font-size: 1rem; margin-bottom: 6px;">${isEn ? 'Payment Window Expired' : 'Batas Waktu Pembayaran Telah Habis'}</div>
-          <p style="color: var(--text-muted); font-size: 0.85rem; line-height: 1.5; margin-bottom: 12px;">
+        <div class="state-callout-box state-callout-danger">
+          <h3 class="state-callout-title">${isEn ? 'Payment Window Expired' : 'Batas Waktu Pembayaran Habis'}</h3>
+          <p class="state-callout-body">
             ${isEn
-              ? `The ${isCrypto ? 'crypto' : '15-minute QRIS'} payment window has expired. Please place a new order in our store catalog.`
-              : `Batas waktu pembayaran ${isCrypto ? 'Crypto' : 'QRIS 15 menit'} untuk pesanan ini telah kedaluwarsa. Silakan lakukan pemesanan baru di katalog toko.`}
+              ? `The ${isCrypto ? 'crypto' : '15-minute QRIS'} payment window for this order has expired. Please place a new order from the catalog.`
+              : `Batas waktu pembayaran ${isCrypto ? 'Crypto' : 'QRIS 15 menit'} telah habis. Silakan buat pesanan baru di katalog toko.`}
           </p>
-          <a href="${catalogUrl}" class="btn-buy" style="display: inline-block; text-decoration: none; padding: 7px 20px; font-size: 0.85rem;">
-            ${isEn ? 'Reorder from Catalog ➔' : 'Pesan Ulang di Katalog Toko ➔'}
-          </a>
+          <div class="state-callout-actions">
+            <a href="${catalogUrl}" class="btn-buy">${isEn ? 'Order from Catalog' : 'Pesan Ulang di Katalog'}</a>
+          </div>
         </div>
       `;
     } else if (isCancelled) {
       itemsContainer.innerHTML = `
-        <div style="background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px; padding: 16px; text-align: center;">
-          <div style="font-size: 1.8rem; margin-bottom: 6px;">✕</div>
-          <div style="font-weight: 700; color: #94a3b8; font-size: 1rem; margin-bottom: 6px;">${isEn ? 'Order Cancelled by Customer' : 'Pesanan Dibatalkan Oleh Pembeli'}</div>
-          <p style="color: var(--text-muted); font-size: 0.85rem; line-height: 1.5; margin-bottom: 12px;">
+        <div class="state-callout-box state-callout-neutral">
+          <h3 class="state-callout-title">${isEn ? 'Order Cancelled' : 'Pesanan Dibatalkan'}</h3>
+          <p class="state-callout-body">
             ${isEn
-              ? 'This transaction has been cancelled and the payment invoice has been deactivated. You can place a new order anytime.'
-              : 'Transaksi ini telah dibatalkan dan tagihan pembayaran telah dinonaktifkan. Anda dapat membuat pesanan baru kapan saja.'}
+              ? 'This transaction was cancelled and its payment invoice is inactive. You can place a new order anytime.'
+              : 'Transaksi ini telah dibatalkan dan tagihannya tidak aktif. Anda dapat membuat pesanan baru kapan saja.'}
           </p>
-          <a href="${catalogUrl}" class="btn-buy" style="display: inline-block; text-decoration: none; padding: 7px 20px; font-size: 0.85rem;">
-            ${isEn ? 'Back to Store Catalog ➔' : 'Kembali ke Katalog Toko ➔'}
-          </a>
+          <div class="state-callout-actions">
+            <a href="${catalogUrl}" class="btn-buy">${isEn ? 'Back to Catalog' : 'Kembali ke Katalog'}</a>
+          </div>
         </div>
       `;
-    } else if (data.fulfillment_status === 'PENDING_MANUAL_DELIVERY') {
-      if (statusBadge) {
-        statusBadge.className = 'badge badge-stock';
-        statusBadge.textContent = isEn ? '● PAID (PREPARING PRODUCT)' : '● PEMBAYARAN LUNAS (SEDANG DISIAPKAN)';
-      }
+    } else if (fStatus === 'PENDING_MANUAL_DELIVERY') {
+      const supportMessage = isEn
+        ? `Hello Digimest, I need help with order ${data.invoice_number || ''} (${data.product_name || 'Product'}).`
+        : `Halo Digimest, saya butuh bantuan untuk pesanan ${data.invoice_number || ''} (${data.product_name || 'Produk'}).`;
       itemsContainer.innerHTML = `
-        <div style="background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.3); border-radius: 12px; padding: 20px; text-align: center;">
-          <div style="font-size: 1.8rem; margin-bottom: 8px;">📦</div>
-          <div style="font-weight: 700; color: #a5b4fc; font-size: 1.05rem; margin-bottom: 8px;">${isEn ? 'Payment Verified! Product Is Being Prepared' : 'Pembayaran Lunas! Produk Sedang Disiapkan'}</div>
-          <p style="color: var(--text-muted); font-size: 0.88rem; line-height: 1.6; margin-bottom: 16px;">
+        <div class="state-callout-box state-callout-warn">
+          <h3 class="state-callout-title">${isEn ? 'Payment Verified — Manual Order Queue' : 'Pembayaran Diterima — Antrean Proses Admin'}</h3>
+          <p class="state-callout-body">
             ${isEn
-              ? `We have received your payment. Your digital product details for this order are being prepared by our store admin. Click the button below to contact Customer Service via WhatsApp (Invoice <strong>${escapeHtml(data.invoice_number)}</strong>) or wait for confirmation to be sent to your email.`
-              : `Pembayaran Anda telah kami terima dengan sukses. Rincian produk digital untuk pesanan ini sedang disiapkan oleh admin toko. Silakan klik tombol di bawah untuk menghubungi Customer Service via WhatsApp (sebutkan Invoice <strong>${escapeHtml(data.invoice_number)}</strong>) atau tunggu informasi pesanan dikirimkan ke email Anda.`}
+              ? `We have received your payment for Invoice <strong>${escapeHtml(data.invoice_number)}</strong>. Our admin team is preparing your digital item. Contact Customer Support below or wait for email delivery.`
+              : `Pembayaran Invoice <strong>${escapeHtml(data.invoice_number)}</strong> sudah kami terima. Produk ini disiapkan secara manual oleh admin (atau hubungi CS di bawah dengan menyebut Invoice Anda).`}
           </p>
-          <a href="#" target="_blank" rel="noopener" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.88rem; padding: 10px 20px;" data-tele-cs data-support-message="${escapeHtml(isEn ? `Hello Digimest, I need help with order ${data.invoice_number || ''} (${data.product_name || 'Product'}).` : `Halo Digimest, saya butuh bantuan untuk pesanan ${data.invoice_number || ''} (${data.product_name || 'Produk'}).`)}">
-            <span>${isEn ? 'Contact CS via WhatsApp' : 'Hubungi CS via WhatsApp'}</span> ➔
-          </a>
+          <div class="state-callout-actions">
+            <a href="#" target="_blank" rel="noopener noreferrer" class="btn-whatsapp-support" data-tele-cs data-support-message="${escapeHtml(supportMessage)}">
+              ${isEn ? 'Contact Support via WhatsApp' : 'Hubungi CS via WhatsApp'}
+            </a>
+          </div>
         </div>
       `;
-    } else if (data.is_quota_out || data.fulfillment_status === 'HOLD_PRICE_SPIKE' || data.fulfillment_status === 'HOLD_INSUFFICIENT_BOT_BALANCE' || data.fulfillment_status === 'FAILED') {
-      const isFailed = data.fulfillment_status === 'FAILED' || data.fulfillment_status === 'HOLD_INSUFFICIENT_BOT_BALANCE';
+    } else if (isHoldOrManual) {
       const title = isEn
-        ? (isFailed ? 'Payment Verified — Preparing Product Allocation' : 'Payment Verified — Waiting for Stock')
-        : (isFailed ? 'Pembayaran Sukses — Produk Sedang Disiapkan Admin' : 'Pembayaran Sukses — Menunggu Alokasi Stok');
+        ? (fStatus === 'FAILED' || fStatus === 'HOLD_INSUFFICIENT_BOT_BALANCE'
+            ? 'Payment Verified — Preparing Product Allocation'
+            : 'Payment Verified — Waiting for Stock')
+        : (fStatus === 'FAILED' || fStatus === 'HOLD_INSUFFICIENT_BOT_BALANCE'
+            ? 'Pembayaran Diterima — Menunggu Penyiapan Admin'
+            : 'Pembayaran Diterima — Menunggu Alokasi Stok');
       const defaultMsg = isEn
-        ? "Your payment was successfully received. The digital product for this order is currently being assigned by our admin team on priority queue (usually 5–15 mins). Your funds are 100% safe and protected! Click below to confirm directly with our Customer Support."
-        : "Pembayaran Anda telah sukses kami terima. Produk digital pesanan ini sedang disiapkan dan dialokasikan oleh tim admin dalam antrean prioritas (biasanya 5–15 menit). Dana Anda 100% aman dan terjamin! Klik tombol di bawah untuk konfirmasi langsung ke Customer Service kami.";
-
+        ? 'Your payment has been received. Our admin team is allocating stock for this order (typically 5–15 minutes). Contact Customer Support below for direct assistance.'
+        : 'Pembayaran Anda telah kami terima. Tim admin sedang menyiapkan dan mengalokasikan stok pesanan ini (biasanya 5–15 menit). Hubungi CS di bawah jika butuh bantuan cepat.';
       const supportMessage = isEn
         ? `Hello Admin Digimest, I need assistance with my order ${data.invoice_number || ''} (${data.product_name || 'Product'}).`
         : `Halo Admin Digimest, saya ingin konfirmasi pesanan Invoice ${data.invoice_number || ''} (${data.product_name || 'Produk'}).`;
 
-      if (statusBadge) {
-        statusBadge.className = 'badge badge-region';
-        statusBadge.style.color = '#34d399';
-        statusBadge.style.borderColor = 'rgba(16,185,129,0.4)';
-        statusBadge.textContent = isEn
-          ? '● FUNDS 100% SAFE (PROCESSING)'
-          : '● DANA 100% AMAN (DIPROSES)';
-      }
-
       itemsContainer.innerHTML = `
-        <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 12px; padding: 18px; text-align: center;">
-          <div style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.76rem; font-weight: 800; color: #34d399; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); padding: 3px 10px; border-radius: 999px; margin-bottom: 10px;">
-            <span>🛡️</span> ${isEn ? 'FUNDS 100% SAFE • SYSTEM PRIORITY' : 'DANA 100% AMAN • PRIORITAS SISTEM'}
+        <div class="state-callout-box state-callout-warn">
+          <h3 class="state-callout-title">${title}</h3>
+          <p class="state-callout-body">${escapeHtml(data.quota_out_message || defaultMsg)}</p>
+          <div class="state-callout-actions">
+            <a href="#" target="_blank" rel="noopener noreferrer" class="btn-whatsapp-support" data-tele-cs data-support-message="${escapeHtml(supportMessage)}">
+              ${isEn ? 'Contact Support via WhatsApp' : 'Hubungi CS via WhatsApp'}
+            </a>
           </div>
-          <div style="font-weight: 700; color: #fbbf24; font-size: 1.05rem; margin-bottom: 8px;">${title}</div>
-          <p style="color: var(--text-muted); font-size: 0.85rem; line-height: 1.55; margin-bottom: 14px;">
-            ${escapeHtml(data.quota_out_message || defaultMsg)}
-          </p>
-          <a href="#" target="_blank" rel="noopener" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 0.88rem; font-weight: 700; color: #ffffff !important; background: linear-gradient(135deg, #25d366, #128c7e); border: none; border-radius: 8px; padding: 10px 20px; text-decoration: none; box-shadow: 0 4px 14px rgba(37, 211, 102, 0.32);" data-tele-cs data-support-message="${escapeHtml(supportMessage)}">
-            <span>💬 ${isEn ? 'Chat WhatsApp Support' : 'Hubungi Admin via WhatsApp'}</span> ➔
-          </a>
         </div>
       `;
     } else if (items.length === 0) {
       if (data.payment_status === 'PAID') {
         itemsContainer.innerHTML = `
-          <div style="background: rgba(245,158,11,0.1); padding: 12px; border-radius: 8px; color: #fbbf24; font-size: 0.85rem;">
-            ${isEn ? 'Your payment has been received. Your digital product is being processed by the system queue within 1-2 minutes.' : 'Pembayaran Anda telah diterima. Produk digital Anda sedang diproses oleh antrean sistem dalam 1-2 menit.'}
+          <div class="state-callout-box state-callout-warn">
+            <h3 class="state-callout-title">${isEn ? 'Processing Order Queue' : 'Memproses Pengiriman Lisensi'}</h3>
+            <p class="state-callout-body">
+              ${isEn
+                ? 'Your payment has been confirmed. Your digital item is currently being processed (1–2 minutes). Refresh this page shortly.'
+                : 'Pembayaran Anda telah diterima. Rincian lisensi sedang diproses sistem (1–2 menit). Muat ulang halaman sebentar lagi.'}
+            </p>
           </div>
         `;
       } else {
         const isBinanceOrder = (data.payment_method === 'BINANCE_PAY' || (data.payment_channel && data.payment_channel.toUpperCase().includes('BINANCE')));
         const isBEP20Order = (data.payment_gateway === 'USDT_BEP20' || data.payment_channel === 'BEP20' || (data.payment_method === 'CRYPTO' && !isBinanceOrder));
-
-        let payPromptText;
+        let payBtnText;
         if (isBEP20Order) {
-          payPromptText = isEn ? 'Click here to complete payment via USDT (BEP-20) now ➔' : 'Klik di sini untuk bayar via USDT (BEP-20) sekarang ➔';
+          payBtnText = isEn ? 'Pay via USDT (BEP-20)' : 'Bayar via USDT (BEP-20)';
         } else if (isBinanceOrder) {
-          payPromptText = isEn ? 'Click here to pay via Binance Pay (USDT) now ➔' : 'Klik di sini untuk bayar via Binance Pay (USDT) sekarang ➔';
+          payBtnText = isEn ? 'Pay via Binance Pay' : 'Bayar via Binance Pay';
         } else {
-          payPromptText = isEn ? 'Click here to complete payment via QRIS now ➔' : 'Klik di sini untuk bayar QRIS sekarang ➔';
+          payBtnText = isEn ? 'Complete Payment via QRIS' : 'Lanjutkan Bayar QRIS';
         }
-
         itemsContainer.innerHTML = `
-          <div style="background: rgba(255,255,255,0.04); padding: 12px; border-radius: 8px; color: var(--text-muted); font-size: 0.85rem;">
-            ${isEn ? 'This order has not been paid yet.' : 'Pesanan ini belum dibayar.'} <a href="${paymentPath}?inv=${encodeURIComponent(data.invoice_number)}" style="color: var(--primary); font-weight: 700;">${payPromptText}</a>
+          <div class="state-callout-box state-callout-neutral">
+            <h3 class="state-callout-title">${isEn ? 'Awaiting Payment' : 'Pesanan Belum Dibayar'}</h3>
+            <p class="state-callout-body">
+              ${isEn
+                ? 'Complete your payment on the cashier page to unlock your digital item.'
+                : 'Selesaikan pembayaran di halaman kasir agar rincian lisensi dapat diakses.'}
+            </p>
+            <div class="state-callout-actions">
+              <a href="${paymentPath}?inv=${encodeURIComponent(data.invoice_number)}" class="btn-buy">${payBtnText}</a>
+            </div>
           </div>
         `;
       }
     } else {
-      itemsContainer.innerHTML = items.map(item => `
+      itemsContainer.innerHTML = `<div class="license-list-stack">${items.map(item => `
         <div class="license-item-box">
           <span>${escapeHtml(item)}</span>
           <button type="button" class="copy-mini-btn" data-copy="${escapeHtml(item)}">${isEn ? 'Copy' : 'Salin'}</button>
         </div>
-      `).join('');
+      `).join('')}</div>`;
     }
   }
 
   const warrantyTextEl = document.getElementById('resWarrantyText');
   if (warrantyTextEl) {
-    warrantyTextEl.textContent = data.warranty_info || 'Garansi toko resmi aktif.';
+    warrantyTextEl.textContent = data.warranty_info || (isEn ? 'Official store warranty active.' : 'Garansi toko resmi aktif.');
   }
 
   const createdAtEl = document.getElementById('resCreatedAt');
@@ -312,28 +338,25 @@ function renderClaimResult(data) {
       : (data.created_at || '-');
   }
 
-  // Safe fallback if legacy element exists
   const viewUrlWrap = document.getElementById('resViewUrlWrap');
   if (viewUrlWrap) {
     if (data.digitalcore_view_url) {
       viewUrlWrap.style.display = 'inline';
       const viewUrl = document.getElementById('resViewUrl');
-      const safeViewUrl = window.DigimestUtils?.safeUrl
-        ? window.DigimestUtils.safeUrl(data.digitalcore_view_url)
-        : '';
+      const safeViewUrl = window.DigimestUtils?.safeUrl ? window.DigimestUtils.safeUrl(data.digitalcore_view_url) : '';
       if (viewUrl && safeViewUrl) viewUrl.href = safeViewUrl;
     } else {
       viewUrlWrap.style.display = 'none';
     }
   }
 
-  // Setup review submission card
   setupClaimReviewUI(data);
+  window.DigimestSupport?.refresh?.();
 }
 
 let selectedStarRating = 5;
 
-const starLabels = {
+const starLabelsID = {
   1: '1.0 - Kurang Puas',
   2: '2.0 - Cukup',
   3: '3.0 - Baik',
@@ -341,20 +364,37 @@ const starLabels = {
   5: '5.0 - Sangat Puas'
 };
 
+const starLabelsEN = {
+  1: '1.0 - Very Dissatisfied',
+  2: '2.0 - Dissatisfied',
+  3: '3.0 - Good',
+  4: '4.0 - Satisfied',
+  5: '5.0 - Very Satisfied'
+};
+
 function setupClaimReviewUI(order) {
   const isEn = (document.documentElement && document.documentElement.lang === 'en') || (window.location.pathname.startsWith('/en'));
   const card = document.getElementById('claimReviewCard');
   if (!card) return;
 
-  if (order.payment_status !== 'PAID') {
+  const items = Array.isArray(order.delivered_items) ? order.delivered_items : [];
+  const fStatus = order.fulfillment_status || '';
+  const isReadyForReview =
+    order.payment_status === 'PAID' &&
+    fStatus !== 'REFUNDED' &&
+    fStatus !== 'FAILED' &&
+    fStatus !== 'PENDING_MANUAL_DELIVERY' &&
+    !order.is_quota_out &&
+    (fStatus === 'SUCCESS' || items.length > 0);
+
+  if (!isReadyForReview) {
     card.style.display = 'none';
     return;
   }
 
-  // Check if locally marked as reviewed
   const storageKey = `reviewed_${order.invoice_number}`;
   if (localStorage.getItem(storageKey) === 'true') {
-    card.style.display = 'block';
+    card.style.display = 'flex';
     const form = document.getElementById('claimReviewForm');
     const succMsg = document.getElementById('claimReviewSuccessMsg');
     if (form) form.style.display = 'none';
@@ -362,7 +402,7 @@ function setupClaimReviewUI(order) {
     return;
   }
 
-  card.style.display = 'block';
+  card.style.display = 'flex';
   const form = document.getElementById('claimReviewForm');
   const succMsg = document.getElementById('claimReviewSuccessMsg');
   if (form) form.style.display = 'block';
@@ -396,7 +436,7 @@ function setupClaimReviewUI(order) {
       e.preventDefault();
       const btn = document.getElementById('btnSubmitReview');
       btn.disabled = true;
-      btn.textContent = isEn ? 'Submitting...' : 'Mengirimkan...';
+      btn.textContent = isEn ? 'Submitting...' : 'Mengirim...';
 
       const authorName = (document.getElementById('reviewAuthorInput')?.value || '').trim();
       const reviewText = (document.getElementById('reviewTextInput')?.value || '').trim();
@@ -418,20 +458,26 @@ function setupClaimReviewUI(order) {
         const json = await res.json();
         if (res.ok && json.success) {
           localStorage.setItem(storageKey, 'true');
-          showToast(isEn ? 'Your review has been submitted! ⭐' : 'Ulasan Anda berhasil dikirim! ⭐');
+          showToast(isEn ? 'Your review has been submitted.' : 'Ulasan Anda berhasil dikirim.');
           form.style.display = 'none';
           if (succMsg) succMsg.style.display = 'block';
         } else {
-          showToast(json.error || (isEn ? 'Failed to submit review' : 'Gagal mengirimkan ulasan'));
+          showToast(json.error || (isEn ? 'Failed to submit review.' : 'Gagal mengirimkan ulasan.'));
         }
       } catch (err) {
         showToast((isEn ? 'Connection error: ' : 'Koneksi gagal: ') + err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = isEn ? '⭐ Submit Review' : '⭐ Kirim Ulasan';
+        btn.textContent = isEn ? 'Submit Review' : 'Kirim Ulasan';
       }
     };
   }
+}
+
+function getStarLabel(rating) {
+  const isEn = (document.documentElement && document.documentElement.lang === 'en') || (window.location.pathname.startsWith('/en'));
+  const labels = isEn ? starLabelsEN : starLabelsID;
+  return labels[rating] || `${rating}.0`;
 }
 
 function updateStarPickerDisplay(rating) {
@@ -442,7 +488,7 @@ function updateStarPickerDisplay(rating) {
     btn.classList.remove('hovered');
   });
   const label = document.getElementById('starPickerLabel');
-  if (label) label.textContent = starLabels[rating] || `${rating}.0`;
+  if (label) label.textContent = getStarLabel(rating);
 }
 
 function previewStarPickerDisplay(rating) {
@@ -452,13 +498,17 @@ function previewStarPickerDisplay(rating) {
     btn.classList.toggle('hovered', val <= rating);
   });
   const label = document.getElementById('starPickerLabel');
-  if (label) label.textContent = starLabels[rating] || `${rating}.0`;
+  if (label) label.textContent = getStarLabel(rating);
 }
 
 function escapeHtml(str) {
   if (!str) return '';
   return String(str).replace(/[&<>'"]/g, tag => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    "'": '&#39;',
+    '"': '&quot;'
   }[tag] || tag));
 }
 
@@ -478,10 +528,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (q) doClaim(q);
   });
 
-  // History modal handlers live in nav-mobile.js (bound on every page)
   document.getElementById('resItemsContainer')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.copy-mini-btn[data-copy]');
     if (!btn) return;
-    copyText(btn.getAttribute('data-copy'));
+    copyText(btn.getAttribute('data-copy'), btn);
   });
 });

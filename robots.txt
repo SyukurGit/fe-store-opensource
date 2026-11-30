@@ -5,9 +5,18 @@ Allow: /how-to-buy
 Allow: /warranty
 Allow: /privacy
 Allow: /terms
+Allow: /en/
+Allow: /en/about
+Allow: /en/how-to-buy
+Allow: /en/warranty
+Allow: /en/privacy
+Allow: /en/terms
 Disallow: /admin/
 Disallow: /admin
 Disallow: /payment
+Disallow: /payment.html
+Disallow: /en/payment
+Disallow: /en/payment.html
 Disallow: /api/
 
 # Digimest Digital Platform (https://digimest.tech)
