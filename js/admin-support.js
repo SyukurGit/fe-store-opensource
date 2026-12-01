@@ -62,10 +62,10 @@
     if (els.previewTgValue) els.previewTgValue.textContent = telegram || 'Telegram CS';
 
     if (els.previewHelpSub) {
-      let sub = 'Live chat • Respon cepat 24/7';
-      if (number && telegram) sub = 'WhatsApp & Telegram • Respon cepat 24/7';
-      else if (number) sub = `WhatsApp • ${number} • Respon cepat 24/7`;
-      else if (telegram) sub = `Telegram • ${telegram} • Respon cepat 24/7`;
+      let sub = 'Kanal bantuan resmi Digimest';
+      if (number && telegram) sub = 'WhatsApp & Telegram Resmi';
+      else if (number) sub = `WhatsApp • ${number}`;
+      else if (telegram) sub = `Telegram • ${telegram}`;
       els.previewHelpSub.textContent = sub;
     }
 
@@ -128,14 +128,20 @@
       const json = await res.json();
       if (json.success && json.data) {
         fill(json.data);
-        showToast('Kanal Help CS & media sosial berhasil disimpan ✨');
+        if (typeof window.showToast === 'function') {
+          window.showToast('Kanal Help CS & media sosial berhasil disimpan ✨', 'success');
+        }
       } else {
         setStatus('● Gagal menyimpan', '#f87171');
-        alert(json.error || 'Gagal menyimpan pengaturan.');
+        if (typeof window.showToast === 'function') {
+          window.showToast(json.error || 'Gagal menyimpan pengaturan.', 'error');
+        }
       }
     } catch (err) {
       setStatus('● Gagal menyimpan', '#f87171');
-      alert('Terjadi kesalahan: ' + err.message);
+      if (typeof window.showToast === 'function') {
+        window.showToast('Terjadi kesalahan: ' + err.message, 'error');
+      }
     } finally {
       els.saveBtn.disabled = false;
       els.saveBtn.textContent = original;
@@ -156,6 +162,7 @@
   });
 
   els.saveBtn.addEventListener('click', save);
+  window.addEventListener('admin:refresh', load);
 
   load();
 })();

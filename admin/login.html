@@ -3,64 +3,76 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Login Admin - Digimest</title>
+  <title>Login — Admin Digimest</title>
   <link rel="icon" type="image/png" href="/logo/digimest_icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/admin.css?v=6.5.0">
 </head>
-<body class="admin-shell">
+<body class="admin-login-page">
 
-  <div class="payment-container" style="max-width: 420px; margin-top: 6rem;">
-    <div class="payment-card" style="text-align: left;">
-      <div style="text-align: center; margin-bottom: 1.5rem;">
-        <div style="display: inline-block; background: #ffffff; padding: 10px 18px; border-radius: 12px; margin-bottom: 0.85rem; box-shadow: 0 4px 14px rgba(0,0,0,0.18);">
-          <img src="/logo/digimest_petak.png" alt="Digimest Admin" style="height: 52px; width: auto; object-fit: contain; display: block;">
+  <div class="admin-login-wrap">
+    <div class="admin-login-card">
+      <div class="admin-login-brand">
+        <div class="admin-login-logo-row">
+          <img src="/logo/digimest.png" alt="Digimest" class="admin-login-logo">
+          <span class="admin-brand-tag">ADMIN</span>
         </div>
-        <h1 style="font-size: 1.4rem; font-weight: 800; color: #fff;">Panel Admin Digimest</h1>
-        <p style="font-size: 0.85rem; color: var(--text-muted);">Masukkan kredensial admin untuk masuk.</p>
+        <h1 class="admin-login-title">Panel Admin Digimest</h1>
+        <p class="admin-login-sub">Masuk untuk mengelola katalog, pesanan, dan pengaturan toko.</p>
       </div>
 
-      <div id="loginError" style="display: none; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.3); border-radius: 10px; padding: 0.75rem; color: #f87171; font-size: 0.85rem; margin-bottom: 1rem;">
+      <div id="loginError" role="alert" style="display: none; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.34); border-radius: 10px; padding: 0.75rem 0.9rem; color: #fca5a5; font-size: 0.84rem; margin-bottom: 1rem;">
       </div>
 
       <form id="adminLoginForm">
         <div class="form-group">
           <label class="form-label" for="username">Username</label>
-          <input type="text" id="username" class="form-input" placeholder="admin" required>
+          <input type="text" id="username" class="form-input" placeholder="admin" autocomplete="username" autofocus required>
         </div>
 
         <div class="form-group">
           <label class="form-label" for="password">Password</label>
-          <input type="password" id="password" class="form-input" placeholder="••••••••" required>
+          <div class="password-input-wrap">
+            <input type="password" id="password" class="form-input" placeholder="••••••••" autocomplete="current-password" required>
+            <button type="button" id="togglePasswordBtn" class="btn-toggle-pw" aria-label="Tampilkan password">Lihat</button>
+          </div>
         </div>
 
-        <button type="submit" id="btnLogin" class="btn-submit" style="margin-top: 0.5rem;">
+        <button type="submit" id="btnLogin" class="btn-submit" style="margin-top: 0.4rem;">
           Masuk ke Panel Admin ➔
         </button>
       </form>
 
-      <div style="text-align: center; margin-top: 1.5rem;">
+      <div style="text-align: center; margin-top: 1.35rem;">
         <a href="/" style="font-size: 0.82rem; color: var(--text-muted); text-decoration: none;">← Kembali ke Toko</a>
       </div>
     </div>
   </div>
 
-  <script src="/js/api-config.js"></script>
+  <script src="/js/api-config.js?v=6.5.0"></script>
   <script>
-    // Auto-check if already logged in
+    // Auto-redirect if already authenticated
     (async () => {
       const token = localStorage.getItem('digimest_admin_token') || localStorage.getItem('Digimest_admin_token') || localStorage.getItem('storeku_admin_token');
-      const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+      if (!token) return;
       try {
         const statsUrl = window.digimestApi ? window.digimestApi('/api/admin/stats') : '/api/admin/stats';
-        const res = await fetch(statsUrl, { headers });
+        const res = await fetch(statsUrl, { headers: { 'Authorization': `Bearer ${token}` } });
         if (res.ok) {
           window.location.href = '/admin';
         }
       } catch (e) {}
     })();
+
+    const pwInput = document.getElementById('password');
+    const togglePwBtn = document.getElementById('togglePasswordBtn');
+    if (pwInput && togglePwBtn) {
+      togglePwBtn.addEventListener('click', () => {
+        const show = pwInput.type === 'password';
+        pwInput.type = show ? 'text' : 'password';
+        togglePwBtn.textContent = show ? 'Tutup' : 'Lihat';
+      });
+    }
 
     document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -84,7 +96,6 @@
         if (data.success) {
           if (data.token) {
             localStorage.setItem('digimest_admin_token', data.token);
-            localStorage.setItem('storeku_admin_token', data.token);
           }
           window.location.href = '/admin';
         } else {

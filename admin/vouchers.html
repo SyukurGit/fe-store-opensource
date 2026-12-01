@@ -3,19 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Kelola Voucher Promo - Digimest Admin</title>
+  <title>Kelola Voucher — Admin Digimest</title>
   <link rel="icon" type="image/png" href="/logo/digimest_icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
-  <link rel="stylesheet" href="/css/admin.css">
+  <link rel="stylesheet" href="/css/admin.css?v=6.5.0">
 </head>
 <body>
 
   <div class="admin-shell">
-    
-    <!-- Backdrop Overlay for Mobile Drawer -->
+
     <div class="admin-drawer-overlay" id="adminDrawerOverlay"></div>
 
     <!-- 1. LEFT SIDEBAR -->
@@ -28,7 +24,6 @@
       </div>
 
       <div class="admin-sidebar-content">
-        <!-- Group 1: OVERVIEW -->
         <div class="admin-nav-group">
           <div class="admin-nav-group-title">Overview</div>
           <a href="/admin" class="admin-sidebar-link">
@@ -37,7 +32,6 @@
           </a>
         </div>
 
-        <!-- Group 2: KATALOG PRODUK -->
         <div class="admin-nav-group">
           <div class="admin-nav-group-title">Katalog Produk</div>
           <a href="/admin/products" class="admin-sidebar-link">
@@ -54,7 +48,7 @@
           </a>
           <a href="/admin/reviews" class="admin-sidebar-link">
             <span class="nav-icon">⭐</span>
-            <span class="nav-label">Ulasan & Etalase</span>
+            <span class="nav-label">Ulasan &amp; Etalase</span>
           </a>
           <a href="/admin/translations" class="admin-sidebar-link">
             <span class="nav-icon">🌐</span>
@@ -62,9 +56,8 @@
           </a>
         </div>
 
-        <!-- Group 3: PENJUALAN & TRANSAKSI -->
         <div class="admin-nav-group">
-          <div class="admin-nav-group-title">Penjualan & Promosi</div>
+          <div class="admin-nav-group-title">Penjualan &amp; Promosi</div>
           <a href="/admin/orders" class="admin-sidebar-link">
             <span class="nav-icon">📜</span>
             <span class="nav-label">Riwayat Pesanan</span>
@@ -79,46 +72,45 @@
           </a>
         </div>
 
-        <!-- Group 4: SISTEM & PENGATURAN -->
         <div class="admin-nav-group">
-          <div class="admin-nav-group-title">Sistem & Pengaturan</div>
+          <div class="admin-nav-group-title">Sistem &amp; Pengaturan</div>
+          <a href="/admin/support" class="admin-sidebar-link">
+            <span class="nav-icon">🔗</span>
+            <span class="nav-label">Bantuan &amp; Sosial</span>
+          </a>
           <a href="/admin/settings" class="admin-sidebar-link">
             <span class="nav-icon">⚙️</span>
             <span class="nav-label">Pengaturan Toko</span>
           </a>
           <a href="/admin/security" class="admin-sidebar-link">
             <span class="nav-icon">🛡️</span>
-            <span class="nav-label">Log Keamanan & Login</span>
+            <span class="nav-label">Log Keamanan &amp; Login</span>
           </a>
         </div>
       </div>
 
-      <!-- Sidebar Footer -->
       <div class="admin-sidebar-footer">
         <div class="admin-session-box" id="adminLastLoginBadge" title="Informasi sesi login admin terakhir">
           <span class="last-login-dot">●</span>
-          <div style="flex: 1; min-width: 0; line-height: 1.2;">
+          <div style="flex: 1; min-width: 0; line-height: 1.25;">
             <div style="color: #cbd5e1; font-weight: 600; font-size: 0.72rem;">Sesi Admin Aktif</div>
             <div id="topbarLastLoginLoc" style="color: var(--text-muted); font-size: 0.68rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Memuat...</div>
           </div>
           <a href="/admin/security" class="btn-login-history" title="Log Keamanan">🛡️</a>
         </div>
         <div class="admin-footer-actions">
-          <a href="/" target="_blank" class="btn-nav" style="flex: 1; text-align: center; font-size: 0.75rem; padding: 0.4rem 0.5rem;">Lihat Toko ↗</a>
-          <button id="btnLogoutSidebar" class="btn-nav btn-admin-logout" style="color: #f87171; font-size: 0.75rem; padding: 0.4rem 0.6rem;">Logout</button>
+          <a href="/" target="_blank" rel="noopener" class="btn-nav" style="flex: 1; font-size: 0.75rem; padding: 0.4rem 0.5rem;">Lihat Toko ↗</a>
+          <button type="button" id="btnLogoutSidebar" class="btn-nav btn-admin-logout" style="color: #f87171; font-size: 0.75rem; padding: 0.4rem 0.6rem;">Logout</button>
         </div>
       </div>
     </aside>
 
     <!-- 2. MAIN VIEWPORT -->
     <div class="admin-main-viewport">
-      
-      <!-- Topbar Header -->
+
       <header class="admin-topbar">
         <div class="admin-topbar-left">
-          <button class="admin-hamburger-btn" id="adminHamburgerBtn" aria-label="Buka Menu Navigasi">
-            ☰
-          </button>
+          <button type="button" class="admin-hamburger-btn" id="adminHamburgerBtn" aria-label="Buka Menu Navigasi">☰</button>
           <div class="admin-breadcrumb">
             <span>Admin</span>
             <span>›</span>
@@ -129,142 +121,117 @@
         </div>
 
         <div class="admin-topbar-right">
-          <div class="topbar-pill topbar-pill-hide-mobile" id="topbarDcStatus" title="Status DigitalCore">
+          <div class="topbar-pill topbar-pill-hide-mobile" id="topbarDcStatus" title="Saldo DigitalCore">
             <span>● DC:</span>
-            <strong id="statDcBalanceTop" style="color: #10b981;">$0.00</strong>
+            <strong id="statDcBalanceTop" style="color: #34d399;">$0.00</strong>
           </div>
-          <div class="topbar-pill topbar-pill-hide-mobile" id="topbarSilvexStatus" title="Status Silvex AI">
+          <div class="topbar-pill topbar-pill-hide-mobile" id="topbarSilvexStatus" title="Saldo Silvex AI">
             <span>● Silvex:</span>
-            <strong id="statSilvexBalanceTop" style="color: #a855f7;">$0.00</strong>
+            <strong id="statSilvexBalanceTop" style="color: #c084fc;">$0.00</strong>
           </div>
-          <button id="btnRefreshStats" class="btn-nav" style="padding: 0.38rem 0.8rem; font-size: 0.78rem;">🔄 Refresh</button>
-          <a href="/" target="_blank" class="btn-nav topbar-pill-hide-mobile" style="padding: 0.38rem 0.8rem; font-size: 0.78rem;">Toko ↗</a>
-          <button id="btnLogout" class="btn-nav btn-admin-logout topbar-pill-hide-mobile" style="color: #f87171; padding: 0.38rem 0.75rem; font-size: 0.78rem;">Logout</button>
+          <button type="button" id="btnRefreshStats" class="btn-nav" style="padding: 0.38rem 0.8rem; font-size: 0.78rem;">🔄 Refresh</button>
+          <a href="/" target="_blank" rel="noopener" class="btn-nav topbar-pill-hide-mobile" style="padding: 0.38rem 0.8rem; font-size: 0.78rem;">Toko ↗</a>
+          <button type="button" id="btnLogout" class="btn-nav btn-admin-logout topbar-pill-hide-mobile" style="color: #f87171; padding: 0.38rem 0.75rem; font-size: 0.78rem;">Logout</button>
         </div>
       </header>
 
-      <!-- Main Page Content Body -->
       <main class="admin-page-body">
 
-        <!-- Header Row -->
         <div class="admin-header-row">
           <div class="admin-title-wrap">
-            <h1>🎟️ Manajemen Voucher Promo & Diskon</h1>
-            <p>Terbitkan voucher diskon rupiah, lindungi dengan tanda tangan digital HMAC anti-bocor, dan tetapkan batas kuota checkout QRIS.</p>
+            <h1>Manajemen Voucher Promo &amp; Diskon</h1>
+            <p>Terbitkan voucher potongan rupiah yang diamankan tanda tangan HMAC-SHA256. Berlaku untuk checkout QRIS, Binance Pay, maupun USDT BEP-20.</p>
           </div>
-          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            <button id="btnRefreshVouchers" class="btn-nav" style="padding: 0.5rem 1rem; font-weight: 600; background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(99, 102, 241, 0.4); color: #a5b4fc; cursor: pointer; border-radius: 8px;">
-              🔄 Refresh Daftar
-            </button>
+          <div>
+            <button type="button" id="btnRefreshVouchers" class="btn-nav">🔄 Refresh Daftar</button>
           </div>
         </div>
 
         <!-- Voucher Stat Cards -->
-        <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: 1.75rem;">
+        <div class="stats-grid">
           <div class="stat-card">
             <div class="stat-label">Total Voucher Dibuat</div>
             <div class="stat-value" id="statTotalVouchers">0</div>
-            <div class="stat-desc">Semua kode voucher terdaftar</div>
+            <div class="stat-meta">Semua kode voucher terdaftar</div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Voucher Aktif</div>
-            <div class="stat-value" id="statActiveVouchers" style="color: #10b981;">0</div>
-            <div class="stat-desc">Siap digunakan konsumen di checkout</div>
+            <div class="stat-value highlight-green" id="statActiveVouchers">0</div>
+            <div class="stat-meta">Siap digunakan pelanggan di checkout</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">Total QRIS Terbuat (Voucher)</div>
+            <div class="stat-label">Total Voucher Dipakai</div>
             <div class="stat-value" id="statUsedVouchers" style="color: #60a5fa;">0</div>
-            <div class="stat-desc">Akumulasi kuota pemakaian sukses QRIS</div>
+            <div class="stat-meta">Akumulasi pemakaian kuota aktif &amp; lunas</div>
           </div>
         </div>
 
         <!-- Form Terbitkan Voucher Baru -->
-        <div class="table-card" style="margin-bottom: 2rem; padding: 1.5rem;">
-          <div class="table-header-flex" style="margin-bottom: 1.25rem;">
+        <div class="section-card">
+          <div class="section-header">
             <div>
-              <h2 style="font-size: 1.15rem; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 8px;">
-                ➕ Terbitkan Voucher Promo Baru
-              </h2>
-              <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">
-                Setiap voucher otomatis dikunci tanda tangan kriptografis HMAC-SHA256 untuk memastikan integritas data.
-              </p>
+              <h2 class="section-title">➕ Terbitkan Voucher Promo Baru</h2>
+              <p class="admin-card-desc">Setiap voucher ditandatangani HMAC-SHA256 secara otomatis saat diterbitkan.</p>
             </div>
           </div>
 
-          <form id="createVoucherForm" onsubmit="event.preventDefault(); submitCreateVoucher();">
+          <form id="createVoucherForm">
             <div class="form-grid-2col" style="margin-bottom: 1rem;">
-              
+
               <div class="form-group">
-                <label class="form-label" for="vCode">
-                  Kode Voucher <span style="color:#ef4444;">*</span>
-                </label>
+                <label class="form-label" for="vCode">Kode Voucher <span style="color:#ef4444;">*</span></label>
                 <div style="display: flex; gap: 8px;">
-                  <input type="text" id="vCode" class="form-input" placeholder="contoh: HEMAT10K" style="text-transform: uppercase; font-family: var(--font-mono); letter-spacing: 0.05em;" required>
-                  <button type="button" id="btnGenCode" class="btn-nav" style="white-space: nowrap; padding: 0 12px; font-size: 0.8rem;" title="Acak kode promo unik">
-                    🎲 Acak Kode
-                  </button>
+                  <input type="text" id="vCode" class="form-input" placeholder="HEMAT10K" style="text-transform: uppercase; font-family: var(--font-mono); letter-spacing: 0.05em;" required>
+                  <button type="button" id="btnGenCode" class="btn-nav" title="Acak kode promo unik">🎲 Acak Kode</button>
                 </div>
-                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Huruf besar, angka, dan tanda hubung (-). Bebas spasi.</div>
+                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Huruf besar, angka, dan tanda hubung (-). Tanpa spasi.</div>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="vDiscount">
-                  Potongan Diskon Rupiah (Rp) <span style="color:#ef4444;">*</span>
-                </label>
-                <input type="number" id="vDiscount" class="form-input" placeholder="contoh: 10000" min="500" step="500" required>
-                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Nominal rupiah yang dipotong dari subtotal belanja (baik produk normal maupun promo).</div>
+                <label class="form-label" for="vDiscount">Potongan Diskon (Rp) <span style="color:#ef4444;">*</span></label>
+                <input type="number" id="vDiscount" class="form-input" placeholder="10000" min="500" step="500" required>
+                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Potongan rupiah dari subtotal belanja (minimal Rp 500).</div>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="vMaxUsage">
-                  Batas Kuota Pemakaian (Kali) <span style="color:#ef4444;">*</span>
-                </label>
-                <input type="number" id="vMaxUsage" class="form-input" placeholder="contoh: 10" min="1" value="10" required>
-                <div style="font-size: 0.72rem; color: #fbbf24; margin-top: 4px;">Kuota berkurang setiap kali QRIS berhasil dibuat (sekalipun pembeli batal/gagal bayar).</div>
+                <label class="form-label" for="vMaxUsage">Batas Kuota Pemakaian <span style="color:#ef4444;">*</span></label>
+                <input type="number" id="vMaxUsage" class="form-input" placeholder="10" min="1" value="10" required>
+                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Kuota berkurang saat checkout dibuat &amp; kembali otomatis bila kedaluwarsa/dibatalkan.</div>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="vMinSpend">
-                  Minimal Total Belanja (Rp) (Opsional)
-                </label>
-                <input type="number" id="vMinSpend" class="form-input" placeholder="0 (Tanpa minimal belanja)" min="0" value="0">
-                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Kosongkan atau isi 0 jika tidak ada syarat minimal pembelian.</div>
+                <label class="form-label" for="vMinSpend">Minimal Total Belanja (Rp)</label>
+                <input type="number" id="vMinSpend" class="form-input" placeholder="0" min="0" value="0">
+                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Isi 0 jika tanpa syarat minimal pembelian.</div>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="vExpiresAt">
-                  Tanggal Kedaluwarsa (Opsional)
-                </label>
+                <label class="form-label" for="vExpiresAt">Tanggal Kedaluwarsa (Opsional)</label>
                 <input type="datetime-local" id="vExpiresAt" class="form-input">
-                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Kosongkan jika voucher berlaku selamanya tanpa batas waktu.</div>
+                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Kosongkan jika berlaku tanpa batas waktu.</div>
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="vNote">
-                  Catatan Internal (Opsional)
-                </label>
-                <input type="text" id="vNote" class="form-input" placeholder="contoh: Promo Launching Instagram / Hadiah Member">
-                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Hanya terlihat oleh admin untuk penandaan kampanye.</div>
+                <label class="form-label" for="vNote">Catatan Internal (Opsional)</label>
+                <input type="text" id="vNote" class="form-input" placeholder="Contoh: Promo Akhir Bulan / Affiliate">
+                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 4px;">Hanya terlihat oleh admin.</div>
               </div>
 
             </div>
 
-            <!-- Security Confirmation Password -->
-            <div style="background: rgba(239, 68, 68, 0.05); border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 10px; padding: 14px; margin-bottom: 1.25rem;">
-              <label class="form-label" for="vAdminPassword" style="color: #f87171; font-weight: 700; margin-bottom: 6px;">
-                🔒 Konfirmasi Password Admin Toko <span style="color:#ef4444;">*</span>
+            <div style="background: rgba(239, 68, 68, 0.06); border: 1px solid rgba(239, 68, 68, 0.24); border-radius: 10px; padding: 14px; margin-bottom: 1.15rem;">
+              <label class="form-label" for="vAdminPassword" style="color: #fca5a5; margin-bottom: 4px;">
+                🔒 Konfirmasi Password Admin <span style="color:#ef4444;">*</span>
               </label>
               <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 8px;">
-                Wajib memasukkan password admin untuk menandatangani penerbitan voucher kriptografis secara aman.
+                Diperlukan untuk otorisasi penandatanganan voucher baru.
               </div>
-              <input type="password" id="vAdminPassword" class="form-input" placeholder="Masukkan password login admin Anda..." style="max-width: 420px;" required autocomplete="current-password">
+              <input type="password" id="vAdminPassword" class="form-input" placeholder="Masukkan password login admin..." style="max-width: 420px;" required autocomplete="current-password">
             </div>
 
-            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+            <div style="display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;">
               <button type="reset" class="btn-nav">↺ Reset Form</button>
-              <button type="submit" id="btnSubmitVoucher" class="btn-buy" style="padding: 0.65rem 1.8rem; font-weight: 700;">
-                + Terbitkan & Tanda Tangani Voucher
-              </button>
+              <button type="submit" id="btnSubmitVoucher" class="btn-buy">+ Terbitkan Voucher</button>
             </div>
           </form>
         </div>
@@ -273,13 +240,11 @@
         <div class="table-card">
           <div class="table-header-flex">
             <div>
-              <h2>Daftar Voucher Promo Aktif & Riwayat</h2>
-              <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">
-                Pantau sisa kuota, verifikasi tanda tangan HMAC, dan aktifkan/nonaktifkan voucher sewaktu-waktu.
-              </p>
+              <h2 class="section-title">Daftar Voucher Promo</h2>
+              <p class="admin-card-desc">Pantau kuota tersisa, status HMAC, dan aktif/nonaktifkan voucher sewaktu-waktu.</p>
             </div>
             <div style="display: flex; gap: 8px; align-items: center;">
-              <input type="text" id="searchVoucherInput" class="form-input" placeholder="Cari kode voucher..." style="width: 200px; padding: 0.4rem 0.8rem; font-size: 0.85rem;" oninput="filterVouchersTable()">
+              <input type="text" id="searchVoucherInput" class="form-input" placeholder="🔍 Cari kode voucher / catatan..." style="width: 240px;">
             </div>
           </div>
 
@@ -306,6 +271,7 @@
               </tbody>
             </table>
           </div>
+          <div id="vouchersPagination"></div>
         </div>
 
       </main>
@@ -333,18 +299,9 @@
 
   </div>
 
-  <div id="toast" class="toast-notice"></div>
+  <div id="toast" class="toast-notice" role="status" aria-live="polite"></div>
 
-  <script src="/js/api-config.js?v=3.5"></script>
-  <script src="/js/admin.js?v=3.5"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      if (typeof loadAdminVouchers === 'function') {
-        loadAdminVouchers();
-      }
-      document.getElementById('btnRefreshVouchers')?.addEventListener('click', loadAdminVouchers);
-      document.getElementById('btnGenCode')?.addEventListener('click', generateRandomVoucherCode);
-    });
-  </script>
+  <script src="/js/api-config.js?v=6.5.0"></script>
+  <script src="/js/admin.js?v=6.5.0"></script>
 </body>
 </html>

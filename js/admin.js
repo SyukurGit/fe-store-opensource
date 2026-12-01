@@ -1,4654 +1,4227 @@
-// Digimest Admin Engine (Multi-page Support)
+// Digimest Admin Panel Controller v6.5.0
+// Clean ES6+ modular architecture — UTF-8, zero globals leak, delegated events, deterministic sorting & zero-jump pagination
 
-let allAdminProducts = [];
-let filteredAdminProducts = [];
-let currentProductFilter = 'ALL';
-let currentEditingSlug = null;
+(function () {
+  'use strict';
 
-let currentOrderFilter = 'ALL';
-let allAdminOrders = [];
-let filteredAdminOrders = [];
+  const TOKEN_KEYS = ['digimest_admin_token', 'Digimest_admin_token', 'storeku_admin_token'];
+  const BALANCE_CACHE_KEY = 'digimest_admin_balances';
+  const BALANCE_CACHE_TTL_MS = 60 * 1000;
+  const ADMIN_FALLBACK_LOGO = '/logo/digimest_icon.png';
 
-function formatIDR(num) {
-  return 'Rp ' + Number(num || 0).toLocaleString('id-ID');
-}
+  let toastTimer = null;
+  let activePageRefresh = null;
+  let lastStatsFetchAt = 0;
 
-function formatDate(dateStr) {
-  if (!dateStr) return '-';
-  const d = new Date(dateStr);
-  return d.toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
-}
+  // =========================================================================
+  // 1. AUTH & NETWORK HELPERS
+  // =========================================================================
 
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str).replace(/[&<>'"]/g, tag => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
-  }[tag] || tag));
-}
-
-function showToast(msg) {
-  const toast = document.getElementById('toast');
-  if (!toast) return;
-  toast.textContent = msg;
-  toast.classList.add('show');
-  setTimeout(() => toast.classList.remove('show'), 2500);
-}
-
-// -------------------------------------------------------------
-// AUTH & FETCH HELPER
-// -------------------------------------------------------------
-function getAdminHeaders() {
-  const token = localStorage.getItem('digimest_admin_token') || localStorage.getItem('Digimest_admin_token') || localStorage.getItem('storeku_admin_token');
-  const headers = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  return headers;
-}
-
-async function adminFetch(url, options = {}) {
-  const token = localStorage.getItem('digimest_admin_token') || localStorage.getItem('Digimest_admin_token') || localStorage.getItem('storeku_admin_token');
-  if (!token && !window.location.pathname.includes('/login')) {
-    window.location.href = '/admin/login';
-    return null;
+  function getToken() {
+    for (let i = 0; i < TOKEN_KEYS.length; i += 1) {
+      const val = localStorage.getItem(TOKEN_KEYS[i]);
+      if (val) return val;
+    }
+    return '';
   }
 
-  const combinedHeaders = {
-    ...getAdminHeaders(),
-    ...(options.headers || {})
-  };
-  const targetUrl = window.digimestApi ? window.digimestApi(url) : url;
-  try {
-    const res = await fetch(targetUrl, { ...options, headers: combinedHeaders });
-    if (res.status === 401) {
-      localStorage.removeItem('digimest_admin_token');
-      localStorage.removeItem('Digimest_admin_token');
-      localStorage.removeItem('storeku_admin_token');
+  function clearAdminSession() {
+    TOKEN_KEYS.forEach((k) => {
+      try {
+        localStorage.removeItem(k);
+      } catch (_) {}
+    });
+    try {
+      sessionStorage.removeItem(BALANCE_CACHE_KEY);
+    } catch (_) {}
+  }
+
+  function redirectToLogin() {
+    clearAdminSession();
+    if (!window.location.pathname.includes('/admin/login')) {
       window.location.href = '/admin/login';
+    }
+  }
+
+  function apiUrl(path) {
+    if (typeof window.digimestApi === 'function') {
+      return window.digimestApi(path);
+    }
+    return path;
+  }
+
+  async function adminFetch(path, options = {}) {
+    const token = getToken();
+    if (!token) {
+      redirectToLogin();
+      return null;
+    }
+
+    const headers = Object.assign({}, options.headers || {});
+    headers['X-Admin-Token'] = token;
+    headers['Authorization'] = `Bearer ${token}`;
+
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+    if (isFormData) {
+      delete headers['Content-Type'];
+    }
+
+    const res = await fetch(apiUrl(path), Object.assign({}, options, { headers }));
+    if (res.status === 401) {
+      redirectToLogin();
       return null;
     }
     return res;
-  } catch (err) {
-    console.warn('adminFetch network error:', err);
-    return null;
   }
-}
 
-// -------------------------------------------------------------
-// 1. DASHBOARD & STATS LOGIC
-// -------------------------------------------------------------
-async function loadStats() {
-  const statRev = document.getElementById('statRevenue');
-  if (!statRev) return;
+  window.adminFetch = adminFetch;
 
-  try {
-    const res = await adminFetch('/api/admin/stats');
-    if (!res || !res.ok) return;
-    const json = await res.json();
-    if (!json.success || !json.data) return;
+  // =========================================================================
+  // 2. ESCAPING, FORMATTING, TOAST, MODAL & SCROLL/SORT HELPERS
+  // =========================================================================
 
-    const s = json.data;
-    statRev.textContent = formatIDR(s.total_revenue_idr);
-    const paidEl = document.getElementById('statPaidCount');
-    if (paidEl) paidEl.textContent = s.paid_orders;
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
-    const dcBalEl = document.getElementById('statDcBalance');
-    if (dcBalEl) {
-      dcBalEl.textContent = `$${(s.digitalcore_balance || 0).toFixed(2)}`;
-      if (s.digitalcore_balance < 5.0) {
-        dcBalEl.style.color = '#f87171';
-        dcBalEl.title = '⚠️ Peringatan: Saldo bot menipis (< $5.00), segera lakukan top-up!';
-      } else {
-        dcBalEl.style.color = '#10b981';
+  function escapeAttr(str) {
+    return escapeHtml(str);
+  }
+
+  function safeLogoUrl(url, fallback = ADMIN_FALLBACK_LOGO) {
+    const clean = String(url || '').trim();
+    if (!clean) return fallback;
+    const lower = clean.toLowerCase();
+    if (
+      lower.startsWith('javascript:') ||
+      lower.includes('via.placeholder.com') ||
+      lower.includes('/icons/package.svg')
+    ) {
+      return fallback;
+    }
+    return clean;
+  }
+
+  function formatIDR(amount) {
+    const num = Math.round(Number(amount) || 0);
+    return `Rp ${num.toLocaleString('id-ID')}`;
+  }
+
+  function formatUSD(amount) {
+    const num = Number(amount) || 0;
+    return `$${num.toFixed(2)}`;
+  }
+
+  function formatDateWIB(iso, withSeconds = false) {
+    if (!iso) return '-';
+    const d = typeof iso === 'number' ? new Date(iso * 1000) : new Date(iso);
+    if (Number.isNaN(d.getTime())) return '-';
+    try {
+      return d.toLocaleString('id-ID', {
+        timeZone: 'Asia/Jakarta',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: withSeconds ? '2-digit' : undefined,
+        hour12: false,
+      }) + ' WIB';
+    } catch (_) {
+      return d.toISOString();
+    }
+  }
+
+  function formatShortTimeWIB(iso) {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '-';
+    try {
+      return d.toLocaleTimeString('id-ID', {
+        timeZone: 'Asia/Jakarta',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }) + ' WIB';
+    } catch (_) {
+      return '-';
+    }
+  }
+
+  function showToast(msg, type = 'success') {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    const validTypes = ['success', 'error', 'warning', 'info'];
+    const safeType = validTypes.includes(type) ? type : 'success';
+    el.className = `toast-notice toast-${safeType} show`;
+    el.textContent = String(msg || '');
+    toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+    }, 3400);
+  }
+
+  window.showToast = showToast;
+
+  async function copyToClipboard(text, successMsg = 'Berhasil disalin ke clipboard') {
+    const val = String(text ?? '');
+    if (!val) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(val);
+        showToast(successMsg, 'info');
+        return;
       }
-    }
-    const dcTopEl = document.getElementById('statDcBalanceTop');
-    if (dcTopEl) dcTopEl.textContent = `$${(s.digitalcore_balance || 0).toFixed(2)}`;
+    } catch (_) {}
 
-    const silvexBalEl = document.getElementById('statSilvexBalance');
-    if (silvexBalEl) {
-      silvexBalEl.textContent = `$${(s.silvex_balance || 0).toFixed(2)}`;
-      if (s.silvex_balance < 3.0) {
-        silvexBalEl.style.color = '#f87171';
-        silvexBalEl.title = '⚠️ Peringatan: Saldo Silvex menipis (< $3.00), segera lakukan top-up!';
-      } else {
-        silvexBalEl.style.color = '#10b981';
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast(successMsg, 'info');
+    } catch (_) {
+      showToast('Gagal menyalin teks secara otomatis', 'warning');
+    }
+    document.body.removeChild(ta);
+  }
+
+  // Non-blocking 2-step arming for destructive buttons (no native confirm/alert)
+  function armConfirm(btn, armText, timeoutMs = 4000) {
+    if (!btn) return false;
+    if (btn.dataset.armed === '1') {
+      if (btn._armTimer) clearTimeout(btn._armTimer);
+      btn.dataset.armed = '0';
+      if (btn.dataset.origLabel) {
+        btn.textContent = btn.dataset.origLabel;
       }
+      return true;
     }
-    const silvexTopEl = document.getElementById('statSilvexBalanceTop');
-    if (silvexTopEl) silvexTopEl.textContent = `$${(s.silvex_balance || 0).toFixed(2)}`;
-
-    const silvexStatusEl = document.getElementById('statSilvexStatus');
-    if (silvexStatusEl) {
-      if (s.silvex_connected) {
-        silvexStatusEl.textContent = 'Aktif';
-        silvexStatusEl.style.color = '#34d399';
-      } else if (s.silvex_error) {
-        silvexStatusEl.textContent = 'Error';
-        silvexStatusEl.style.color = '#f87171';
-        silvexStatusEl.title = s.silvex_error;
+    btn.dataset.armed = '1';
+    btn.dataset.origLabel = btn.textContent;
+    btn.textContent = armText;
+    btn._armTimer = setTimeout(() => {
+      btn.dataset.armed = '0';
+      if (btn.dataset.origLabel) {
+        btn.textContent = btn.dataset.origLabel;
       }
-    }
-
-    const badge = document.getElementById('apiStatusBadge');
-    if (badge) {
-      if (s.digitalcore_connected) {
-        badge.className = 'badge badge-stock';
-        badge.textContent = `● DC Terhubung ($${(s.digitalcore_balance || 0).toFixed(2)})`;
-      } else if (s.digitalcore_error) {
-        badge.className = 'badge badge-stock empty';
-        badge.textContent = '● DC Error / Disconnected';
-        badge.title = s.digitalcore_error;
-      }
-    }
-
-    const dcOrdersEl = document.getElementById('statDcOrders');
-    if (dcOrdersEl) dcOrdersEl.textContent = s.digitalcore_orders || '0';
-    const todayRevEl = document.getElementById('statTodayRevenue');
-    if (todayRevEl) todayRevEl.textContent = formatIDR(s.today_revenue_idr);
-    const todayOrdersEl = document.getElementById('statTodayOrders');
-    if (todayOrdersEl) todayOrdersEl.textContent = s.today_orders;
-    const pendingEl = document.getElementById('statPendingCount');
-    if (pendingEl) pendingEl.textContent = s.pending_orders;
-    const failedEl = document.getElementById('statFailedCount');
-    if (failedEl) failedEl.textContent = s.failed_orders;
-  } catch (err) {
-    console.error('Failed to load stats:', err);
-  }
-}
-
-// -------------------------------------------------------------
-// 2. PRODUCT MANAGEMENT & OVERRIDES
-// -------------------------------------------------------------
-async function loadAdminProducts() {
-  const tbody = document.getElementById('adminProductsTableBody');
-  if (!tbody) return;
-
-  tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: var(--text-muted);">Memuat katalog produk upstream...</td></tr>`;
-
-  try {
-    const res = await adminFetch('/api/admin/products');
-    if (!res) return;
-    const json = await res.json();
-    if (!json.success || !json.data) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: #f87171;">Gagal memuat produk: ${json.error || 'Server error'}</td></tr>`;
-      return;
-    }
-
-    allAdminProducts = json.data;
-    updateProductCounters();
-    applyProductFilter();
-
-  } catch (err) {
-    console.error('Failed to load admin products:', err);
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: #f87171;">Error: ${err.message}</td></tr>`;
-  }
-}
-
-function updateProductCounters() {
-  const total = allAdminProducts.length;
-  const active = allAdminProducts.filter(p => p.is_active).length;
-  const hidden = total - active;
-  const custom = allAdminProducts.filter(p => p.is_customized).length;
-
-  if (document.getElementById('cntTotalProds')) document.getElementById('cntTotalProds').textContent = total;
-  if (document.getElementById('cntActiveProds')) document.getElementById('cntActiveProds').textContent = active;
-  if (document.getElementById('cntHiddenProds')) document.getElementById('cntHiddenProds').textContent = hidden;
-  if (document.getElementById('cntCustomProds')) document.getElementById('cntCustomProds').textContent = custom;
-  if (document.getElementById('totalProdsBadge')) document.getElementById('totalProdsBadge').textContent = `● ${active} Aktif dari ${total} Upstream`;
-}
-
-function applyProductFilter() {
-  const search = (document.getElementById('searchProdInput')?.value || '').trim().toLowerCase();
-
-  filteredAdminProducts = allAdminProducts.filter(p => {
-    // Search match
-    const match = (p.name || '').toLowerCase().includes(search) ||
-                  (p.original_name || '').toLowerCase().includes(search) ||
-                  (p.slug || '').toLowerCase().includes(search) ||
-                  (p.type || '').toLowerCase().includes(search);
-    if (!match) return false;
-
-    // Filter match
-    if (currentProductFilter === 'ALL') return true;
-    if (currentProductFilter === 'ACTIVE') return p.is_active;
-    if (currentProductFilter === 'HIDDEN') return !p.is_active;
-    if (currentProductFilter === 'CUSTOM') return p.is_customized;
-    return true;
-  });
-
-  renderAdminProductsTable();
-}
-
-function renderAdminProductsTable() {
-  const tbody = document.getElementById('adminProductsTableBody');
-  if (!tbody) return;
-
-  if (filteredAdminProducts.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: var(--text-muted);">Tidak ada produk yang cocok dengan filter.</td></tr>`;
-    return;
+    }, timeoutMs);
+    return false;
   }
 
-  tbody.innerHTML = filteredAdminProducts.map(p => {
-    const isCustomPrice = p.custom_price_idr > 0;
-    const isCustomTitle = !!p.custom_name;
-    const logoSrc = p.logo || 'https://via.placeholder.com/40?text=DC';
-
-    return `
-      <tr>
-        <td>
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <img src="${logoSrc}" alt="" style="width: 36px; height: 36px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border-subtle);" onerror="this.src='https://via.placeholder.com/36?text=DC'">
-            <div>
-              <div style="font-weight: 700; color: #fff;">${escapeHtml(p.name)}</div>
-              ${isCustomTitle ? `<div style="font-size: 0.72rem; color: var(--text-muted);">Asli: ${escapeHtml(p.original_name)}</div>` : ''}
-              <div style="font-size: 0.72rem; color: #818cf8; font-family: var(--font-mono);">${escapeHtml(p.slug)}</div>
-            </div>
-          </div>
-        </td>
-        <td>
-          <div style="font-weight: 600;">${p.stock} pcs ${p.custom_stock !== undefined && p.custom_stock >= 0 ? '<span class="badge-custom" style="font-size: 0.65rem; padding: 1px 6px; margin-left: 4px;">Kustom</span>' : ''}</div>
-          <div style="font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(p.region || 'Global')} • ${escapeHtml(p.warranty || '-')}</div>
-        </td>
-        <td>
-          <div style="font-family: var(--font-mono); color: #fbbf24; font-weight: 700;">$${(p.original_price_usd || 0).toFixed(2)}</div>
-          <div style="font-size: 0.72rem; color: #94a3b8;">(Modal: ${formatIDR(p.modal_idr)})</div>
-          ${p.surge_percent > 0 ? `<div style="font-size: 0.7rem; color: #f59e0b; font-weight: 600;">+${p.surge_percent.toFixed(1)}% naik</div>` : ''}
-        </td>
-        <td>
-          <div style="font-weight: 700; color: #fff; font-family: var(--font-mono);">${formatIDR(p.reference_price_idr)}</div>
-          <div style="font-size: 0.72rem; color: var(--text-muted);">
-            ${isCustomPrice ? '<span class="badge-custom">Kustom</span>' : '<span class="badge-auto">Formula Env</span>'}
-          </div>
-        </td>
-        <td>
-          ${p.has_promo ? `
-            <div style="font-weight: 700; color: #fbbf24; font-family: var(--font-mono);">${formatIDR(p.promo_price_idr)}</div>
-            <div style="font-size: 0.72rem;"><span class="badge-discount-mini">-${p.discount_percent}% OFF</span></div>
-          ` : `
-            <span style="color: var(--text-muted); font-size: 0.85rem;">-</span>
-          `}
-        </td>
-        <td>
-          ${p.is_auto_suspended 
-            ? `<span class="status-pill failed" style="background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid rgba(239,68,68,0.4);" title="Modal upstream melonjak melebihi ambang batas. Dinonaktifkan otomatis sampai diverifikasi admin.">⚠️ Disuspend (+${p.surge_percent.toFixed(0)}%)</span>` 
-            : (!p.is_active 
-                ? '<span class="status-pill failed">● Tersembunyi</span>' 
-                : (p.is_force_out_of_stock
-                    ? '<span class="status-pill warning" style="background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.35);" title="Produk dipaksa habis secara manual oleh admin, tetap tampil di etalase tapi tombol beli mati.">⚡ Paksa Habis</span>'
-                    : (p.stock <= 0
-                        ? '<span class="status-pill" style="background: rgba(148,163,184,0.12); color: #94a3b8; border: 1px solid rgba(148,163,184,0.25);" title="Stok asli dari server DigitalCore kosong.">● Habis (Upstream)</span>'
-                        : '<span class="status-pill paid">● Aktif</span>')))}
-        </td>
-        <td style="text-align: right;">
-          <button class="btn-action-mini" onclick="openEditProductModal('${escapeHtml(p.slug)}')">
-            ✏️ Edit
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-function openEditProductModal(slug) {
-  const p = allAdminProducts.find(item => item.slug === slug);
-  if (!p) return;
-
-  currentEditingSlug = slug;
-
-  document.getElementById('edProdLogo').src = p.logo || 'https://via.placeholder.com/48?text=DC';
-  document.getElementById('edOriginalName').textContent = p.original_name;
-  document.getElementById('edProdSlug').textContent = p.slug;
-  document.getElementById('edProdUSD').textContent = `$${(p.original_price_usd || 0).toFixed(2)}`;
-  document.getElementById('edProdModalIDR').textContent = `Modal: ${formatIDR(p.modal_idr)}`;
-  document.getElementById('edProdEnvPrice').textContent = formatIDR(p.env_price_idr);
-
-  document.getElementById('edIsActive').checked = p.is_active;
-  const forceOutEl = document.getElementById('edIsForceOutOfStock');
-  if (forceOutEl) forceOutEl.checked = !!p.is_force_out_of_stock;
-  document.getElementById('edCustomName').value = p.custom_name || '';
-
-  // Custom Type
-  const edType = document.getElementById('edCustomType');
-  if (edType) edType.value = p.custom_type || '';
-  const defTypeEl = document.getElementById('edDefaultTypeNotice');
-  if (defTypeEl) defTypeEl.textContent = p.original_type || p.type || 'Digital License';
-
-  // Custom Region
-  const edReg = document.getElementById('edCustomRegion');
-  if (edReg) edReg.value = p.custom_region || '';
-  const defRegEl = document.getElementById('edDefaultRegionNotice');
-  if (defRegEl) defRegEl.textContent = p.original_region || p.region || 'Global';
-
-  // Custom Warranty
-  const edWar = document.getElementById('edCustomWarranty');
-  if (edWar) edWar.value = p.custom_warranty || '';
-  const defWarEl = document.getElementById('edDefaultWarrantyNotice');
-  if (defWarEl) defWarEl.textContent = p.original_warranty || p.warranty || 'Garansi Toko';
-
-  // Custom Stock
-  const edStock = document.getElementById('edCustomStock');
-  if (edStock) edStock.value = (p.custom_stock !== undefined && p.custom_stock >= 0) ? p.custom_stock : '';
-  const defStockEl = document.getElementById('edDefaultStockNotice');
-  if (defStockEl) defStockEl.textContent = `${p.original_stock !== undefined ? p.original_stock : p.stock} Stok`;
-
-  // Pre-fill Harga Acuan with current active reference price
-  const refPrice = p.reference_price_idr || p.calculated_price_idr;
-  document.getElementById('edCustomPrice').value = refPrice;
-  document.getElementById('edMinPriceNotice').textContent = formatIDR(p.env_price_idr);
-
-  // Pre-fill Promo Price
-  document.getElementById('edPromoPrice').value = p.promo_price_idr > 0 ? p.promo_price_idr : '';
-  document.getElementById('edMinPromoNotice').textContent = formatIDR(p.modal_idr);
-
-  document.getElementById('edCustomDesc').value = p.custom_description || '';
-  document.getElementById('edCustomTerms').value = p.custom_terms || (p.terms || 'Membeli berarti setuju');
-
-  document.getElementById('editProductModal')?.classList.add('open');
-}
-
-function closeEditProductModal() {
-  document.getElementById('editProductModal')?.classList.remove('open');
-  currentEditingSlug = null;
-}
-
-async function saveProductOverride() {
-  if (!currentEditingSlug) return;
-  const p = allAdminProducts.find(item => item.slug === currentEditingSlug);
-  if (!p) return;
-
-  const customPrice = parseInt(document.getElementById('edCustomPrice').value, 10) || 0;
-  const promoPrice = parseInt(document.getElementById('edPromoPrice').value, 10) || 0;
-
-  // Client-side validations
-  if (customPrice > 0 && customPrice < p.env_price_idr) {
-    alert(`Harga acuan (${formatIDR(customPrice)}) tidak boleh lebih rendah dari harga default sistem (${formatIDR(p.env_price_idr)})`);
-    return;
-  }
-
-  if (promoPrice > 0) {
-    if (promoPrice < p.modal_idr) {
-      alert(`Harga promo (${formatIDR(promoPrice)}) tidak boleh lebih rendah dari modal toko (${formatIDR(p.modal_idr)})`);
-      return;
-    }
-    const effectiveRef = customPrice > 0 ? customPrice : p.env_price_idr;
-    if (promoPrice >= effectiveRef) {
-      alert(`Harga promo (${formatIDR(promoPrice)}) harus lebih murah dari harga acuan (${formatIDR(effectiveRef)})`);
-      return;
+  function resetArmState(btn) {
+    if (!btn) return;
+    if (btn._armTimer) clearTimeout(btn._armTimer);
+    btn.dataset.armed = '0';
+    if (btn.dataset.origLabel) {
+      btn.textContent = btn.dataset.origLabel;
     }
   }
 
-  const customStockVal = document.getElementById('edCustomStock') ? document.getElementById('edCustomStock').value.trim() : '';
-  let customStock = -1;
-  if (customStockVal !== '') {
-    const parsedStock = parseInt(customStockVal, 10);
-    if (!isNaN(parsedStock) && parsedStock >= 0) {
-      customStock = parsedStock;
+  function openModal(modalEl) {
+    if (!modalEl) return;
+    if (modalEl.id === 'announcementTestModal') {
+      modalEl.style.display = 'flex';
     }
-  }
-
-  const btn = document.getElementById('btnSaveProduct');
-  btn.disabled = true;
-  btn.textContent = 'Menyimpan...';
-
-  const body = {
-    is_active: document.getElementById('edIsActive').checked,
-    is_force_out_of_stock: document.getElementById('edIsForceOutOfStock') ? document.getElementById('edIsForceOutOfStock').checked : false,
-    custom_name: (document.getElementById('edCustomName').value || '').trim(),
-    custom_type: document.getElementById('edCustomType') ? document.getElementById('edCustomType').value.trim() : '',
-    custom_region: document.getElementById('edCustomRegion') ? document.getElementById('edCustomRegion').value.trim() : '',
-    custom_warranty: document.getElementById('edCustomWarranty') ? document.getElementById('edCustomWarranty').value.trim() : '',
-    custom_stock: customStock,
-    custom_price_idr: customPrice,
-    promo_price_idr: promoPrice,
-    custom_description: (document.getElementById('edCustomDesc').value || '').trim(),
-    custom_terms: (document.getElementById('edCustomTerms').value || '').trim()
-  };
-
-  try {
-    const res = await adminFetch(`/api/admin/products/${encodeURIComponent(currentEditingSlug)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Kustomisasi produk & harga berhasil disimpan! ✨');
-      closeEditProductModal();
-      await loadAdminProducts();
-    } else {
-      alert('Gagal menyimpan: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Error: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Simpan Kustomisasi';
-  }
-}
-
-async function resetProductOverride() {
-  if (!currentEditingSlug) return;
-  if (!confirm(`Reset kustomisasi produk "${currentEditingSlug}" ke pengaturan bawaan DigitalCore?`)) return;
-
-  const btn = document.getElementById('btnResetProduct');
-  btn.disabled = true;
-
-  try {
-    const res = await adminFetch(`/api/admin/products/${encodeURIComponent(currentEditingSlug)}/reset`, {
-      method: 'POST'
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Produk dikembalikan ke default DigitalCore 🔄');
-      closeEditProductModal();
-      await loadAdminProducts();
-    } else {
-      alert('Gagal mereset: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Error: ' + err.message);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-// -------------------------------------------------------------
-// 3. ORDERS MANAGEMENT
-// -------------------------------------------------------------
-async function loadOrders() {
-  const tbody = document.getElementById('ordersTableBody');
-  if (!tbody) return;
-
-  const isDashboard = window.location.pathname === '/admin' || window.location.pathname === '/admin/' || window.location.pathname.endsWith('index.html');
-  const limit = isDashboard ? 5 : 100;
-
-  tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding: 2rem; color: var(--text-muted);">Memuat data pesanan...</td></tr>`;
-
-  try {
-    const statusParam = (currentOrderFilter === 'HOLD' || currentOrderFilter === 'ALL') ? '' : currentOrderFilter;
-    const res = await adminFetch(`/api/admin/orders?limit=${limit}&status=${encodeURIComponent(statusParam)}`);
-    if (!res) return;
-    const json = await res.json();
-    if (!json.success || !json.data) {
-      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding: 2rem; color: #f87171;">Gagal memuat pesanan.</td></tr>`;
-      return;
-    }
-
-    allAdminOrders = json.data;
-    if (document.getElementById('totalOrdersBadge')) {
-      document.getElementById('totalOrdersBadge').textContent = `● Total ${allAdminOrders.length} Pesanan Terdata`;
-    }
-
-    applyOrderFilter();
-
-  } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding: 2rem; color: #f87171;">Error: ${err.message}</td></tr>`;
-  }
-}
-
-function applyOrderFilter() {
-  const search = (document.getElementById('searchOrderInput')?.value || '').trim().toLowerCase();
-
-  filteredAdminOrders = allAdminOrders.filter(o => {
-    if (currentOrderFilter === 'HOLD' && o.fulfillment_status !== 'HOLD_PRICE_SPIKE' && o.fulfillment_status !== 'HOLD_INSUFFICIENT_BOT_BALANCE') {
-      return false;
-    }
-    const match = (o.invoice_number || '').toLowerCase().includes(search) ||
-                  (o.customer_email || '').toLowerCase().includes(search) ||
-                  (o.customer_contact || '').toLowerCase().includes(search) ||
-                  (o.claim_code || '').toLowerCase().includes(search) ||
-                  (o.gateway_order_id || '').toLowerCase().includes(search) ||
-                  (o.digitalcore_order_id || '').toLowerCase().includes(search) ||
-                  (o.product_name || '').toLowerCase().includes(search);
-    return match;
-  });
-
-  renderOrdersTable();
-}
-
-function renderOrdersTable() {
-  const tbody = document.getElementById('ordersTableBody');
-  if (!tbody) return;
-
-  const isDashboard = window.location.pathname === '/admin' || window.location.pathname === '/admin/' || window.location.pathname.endsWith('index.html');
-  const colSpan = isDashboard ? 7 : 9;
-
-  if (filteredAdminOrders.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align:center; padding: 2rem; color: var(--text-muted);">Belum ada data pesanan.</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = filteredAdminOrders.map(o => {
-    let payPillClass = 'pending';
-    if (o.payment_status === 'PAID') payPillClass = 'paid';
-    if (o.payment_status === 'EXPIRED') payPillClass = 'failed';
-
-    let fulfillPillClass = 'pending';
-    let fulfillLabel = o.fulfillment_status;
-    let customFulfillStyle = '';
-
-    if (o.fulfillment_status === 'SUCCESS') {
-      fulfillPillClass = 'paid';
-    } else if (o.fulfillment_status === 'FAILED') {
-      fulfillPillClass = 'failed';
-    } else if (o.fulfillment_status === 'HOLD_PRICE_SPIKE') {
-      fulfillLabel = '⚠️ Ditahan (Harga)';
-      customFulfillStyle = 'background: rgba(245,158,11,0.2); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4);';
-    } else if (o.fulfillment_status === 'HOLD_INSUFFICIENT_BOT_BALANCE') {
-      fulfillLabel = '⚠️ Saldo Bot Kurang';
-      customFulfillStyle = 'background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid rgba(239,68,68,0.4);';
-    } else if (o.fulfillment_status === 'REFUNDED') {
-      fulfillLabel = '💸 Refunded';
-      customFulfillStyle = 'background: rgba(148,163,184,0.15); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3);';
-    } else if (o.fulfillment_status === 'PENDING_MANUAL_DELIVERY') {
-      fulfillLabel = '⚠️ Butuh Kirim Key';
-      customFulfillStyle = 'background: rgba(234,179,8,0.2); color: #facc15; border: 1px solid rgba(234,179,8,0.5); font-weight: 700;';
-    }
-
-    const isFulfillFailed = o.payment_status === 'PAID' && o.fulfillment_status === 'FAILED';
-    const isHold = o.fulfillment_status === 'HOLD_PRICE_SPIKE' || o.fulfillment_status === 'HOLD_INSUFFICIENT_BOT_BALANCE';
-    const isManualDeliver = o.fulfillment_status === 'PENDING_MANUAL_DELIVERY';
-    const isPending = o.payment_status === 'PENDING';
-
-    if (isDashboard) {
-      return `
-        <tr>
-          <td>
-            <div style="font-weight: 700; color: #fff; font-family: var(--font-mono);">${escapeHtml(o.invoice_number)}</div>
-            <div style="font-size: 0.75rem; color: var(--text-muted);">${formatDate(o.created_at)}</div>
-          </td>
-          <td>
-            <div style="font-weight: 600;">${escapeHtml(o.product_name)}</div>
-            <div style="font-size: 0.78rem; color: var(--text-muted);">${o.quantity} item</div>
-          </td>
-          <td>
-            <strong style="color: #10b981; font-family: var(--font-mono);">${formatIDR(o.total_amount)}</strong>
-          </td>
-          <td>
-            <span class="status-pill ${payPillClass}">${o.payment_status}</span>
-          </td>
-          <td>
-            <span class="status-pill ${fulfillPillClass}" style="${customFulfillStyle}">${fulfillLabel}</span>
-          </td>
-          <td>
-            <code style="color: #a855f7; font-size: 0.82rem;">${escapeHtml(o.claim_code)}</code>
-          </td>
-          <td>
-            <div style="display: flex; gap: 4px; flex-wrap: wrap;">
-              <button class="btn-action-mini" onclick="viewOrderDetail('${escapeHtml(o.invoice_number)}')">Detail</button>
-              ${isManualDeliver ? `<button class="btn-action-mini" style="background: rgba(234,179,8,0.25); color: #facc15; border: 1px solid rgba(234,179,8,0.6);" onclick="openManualDeliverModal('${escapeHtml(o.invoice_number)}')">🔑 Kirim Key</button>` : ''}
-              ${isFulfillFailed ? `<button class="btn-retry" onclick="retryFulfillment('${escapeHtml(o.invoice_number)}')">Retry</button>` : ''}
-              ${isHold ? `
-                <button class="btn-action-mini" style="background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid rgba(16,185,129,0.4);" onclick="forceFulfillOrder('${escapeHtml(o.invoice_number)}')">Beli</button>
-                <button class="btn-action-mini" style="background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid rgba(239,68,68,0.4);" onclick="markRefundedOrder('${escapeHtml(o.invoice_number)}')">Refund</button>
-              ` : ''}
-              <button class="btn-action-mini" style="background: rgba(239,68,68,0.12); color: #f87171; border: 1px solid rgba(239,68,68,0.35);" onclick="deleteOrder('${escapeHtml(o.invoice_number)}')">Hapus</button>
-            </div>
-          </td>
-        </tr>
-      `;
-    }
-
-    return `
-      <tr>
-        <td>
-          <div style="font-weight: 700; color: #fff; font-family: var(--font-mono);">${escapeHtml(o.invoice_number)}</div>
-          <div style="font-size: 0.75rem; color: var(--text-muted);">${formatDate(o.created_at)}</div>
-        </td>
-        <td>
-          <div style="color: #93c5fd; font-size: 0.85rem; font-weight: 600;">${escapeHtml(o.customer_email || 'Tanpa Email')}</div>
-          <div style="font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(o.customer_contact || '-')}</div>
-        </td>
-        <td>
-          <div style="font-weight: 600;">${escapeHtml(o.product_name)}</div>
-          <div style="font-size: 0.78rem; color: var(--text-muted);">${o.quantity} item</div>
-        </td>
-        <td>
-          <strong style="color: #10b981; font-family: var(--font-mono);">${formatIDR(o.total_amount)}</strong>
-        </td>
-        <td>
-          <span style="font-family: var(--font-mono); color: #fbbf24; font-weight: 700;">+${o.unique_code}</span>
-        </td>
-        <td>
-          <span class="status-pill ${payPillClass}">${o.payment_status}</span>
-        </td>
-        <td>
-          <span class="status-pill ${fulfillPillClass}" style="${customFulfillStyle}">${fulfillLabel}</span>
-          ${o.fulfillment_error ? `<div style="font-size: 0.72rem; color: #f87171; max-width: 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(o.fulfillment_error)}">${escapeHtml(o.fulfillment_error)}</div>` : ''}
-        </td>
-        <td>
-          <code style="color: #a855f7; font-size: 0.82rem;">${escapeHtml(o.claim_code)}</code>
-        </td>
-        <td style="text-align: right;">
-          <div style="display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap;">
-            <button class="btn-action-mini" onclick="viewOrderDetail('${escapeHtml(o.invoice_number)}')">Detail</button>
-            ${isManualDeliver ? `<button class="btn-action-mini" style="background: rgba(234,179,8,0.25); color: #facc15; border: 1px solid rgba(234,179,8,0.6);" onclick="openManualDeliverModal('${escapeHtml(o.invoice_number)}')">🔑 Kirim Key</button>` : ''}
-            ${isFulfillFailed ? `<button class="btn-retry" onclick="retryFulfillment('${escapeHtml(o.invoice_number)}')">Retry Beli</button>` : ''}
-            ${isHold ? `
-              <button class="btn-action-mini" style="background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid rgba(16,185,129,0.4);" onclick="forceFulfillOrder('${escapeHtml(o.invoice_number)}')">Beli Paksa</button>
-              <button class="btn-action-mini" style="background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid rgba(239,68,68,0.4);" onclick="markRefundedOrder('${escapeHtml(o.invoice_number)}')">Refund</button>
-            ` : ''}
-            <button class="btn-action-mini" style="background: rgba(239,68,68,0.12); color: #f87171; border: 1px solid rgba(239,68,68,0.35);" onclick="deleteOrder('${escapeHtml(o.invoice_number)}')">Hapus</button>
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-
-function viewOrderDetail(invoice) {
-  const order = allAdminOrders.find(o => o.invoice_number === invoice);
-  if (!order) return;
-
-  let items = [];
-  try {
-    items = JSON.parse(order.delivered_items || '[]');
-  } catch(e) {}
-
-  const modal = document.getElementById('orderDetailModal');
-  const container = document.getElementById('modalDetailContent');
-
-  container.innerHTML = `
-    <div style="display: flex; flex-direction: column; gap: 12px;">
-      <div>
-        <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase;">Invoice & Email Pembeli</div>
-        <div style="font-weight: 700; color: #fff;">${escapeHtml(order.invoice_number)}</div>
-        <div style="font-size: 0.85rem; color: #60a5fa;">${escapeHtml(order.customer_email || 'Tidak ada email')} • Kontak: ${escapeHtml(order.customer_contact || '-')}</div>
-      </div>
-      <div>
-        <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase;">Produk & Pembayaran</div>
-        <div>${escapeHtml(order.product_name)} • Qty: ${order.quantity} • Total: <strong style="color:#10b981;">${formatIDR(order.total_amount)}</strong></div>
-      </div>
-      <div>
-        <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase;">Kode Klaim Rahasia</div>
-        <code style="color: #a855f7; font-size: 1.05rem; font-weight: 700; font-family: var(--font-mono);">${escapeHtml(order.claim_code)}</code>
-      </div>
-      ${order.digitalcore_order_id ? `
-      <div>
-        <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase;">DigitalCore Upstream ID</div>
-        <div>${escapeHtml(order.digitalcore_order_id)} ${order.digitalcore_view_url ? `<a href="${escapeHtml(order.digitalcore_view_url)}" target="_blank" style="color: var(--primary); margin-left: 8px;">Buka Web Upstream ↗</a>` : ''}</div>
-      </div>` : ''}
-      <div>
-        <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Lisensi / Serial Key Terkirim:</div>
-        ${items.length === 0 ? `
-          <div style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 8px;">Belum ada lisensi / serial key terkirim.</div>
-          ${order.fulfillment_status === 'PENDING_MANUAL_DELIVERY' || order.payment_status === 'PAID' ? `
-            <button class="btn-buy" style="padding: 0.4rem 1rem; font-size: 0.82rem;" onclick="openManualDeliverModal('${escapeHtml(order.invoice_number)}')">🔑 Kirim Lisensi / Key Manual Sekarang</button>
-          ` : ''}
-        ` : items.map(it => `
-          <div class="license-item-box" style="margin-bottom: 6px;">
-            <span>${escapeHtml(it)}</span>
-          </div>
-        `).join('')}
-      </div>
-      <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle); display: flex; justify-content: flex-end;">
-        <button class="btn-action-mini" style="background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.4); padding: 6px 14px; font-weight: 600;" onclick="deleteOrder('${escapeHtml(order.invoice_number)}')">🗑️ Hapus Pesanan Permanen</button>
-      </div>
-    </div>
-  `;
-
-  modal?.classList.add('open');
-}
-
-async function deleteOrder(invoice) {
-  if (!confirm(`Yakin ingin menghapus pesanan "${invoice}" secara permanen dari database?\n\nTindakan ini tidak dapat dibatalkan.`)) {
-    return;
-  }
-
-  try {
-    const res = await adminFetch(`/api/admin/orders/${encodeURIComponent(invoice)}`, {
-      method: 'DELETE'
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast(json.message || `Pesanan ${invoice} berhasil dihapus! 🗑️`);
-      const modal = document.getElementById('orderDetailModal');
-      if (modal && modal.classList.contains('open')) {
-        modal.classList.remove('open');
-      }
-      await loadOrders();
-    } else {
-      alert('Gagal menghapus pesanan: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan saat menghapus pesanan: ' + err.message);
-  }
-}
-
-async function retryFulfillment(invoice) {
-  if (!confirm(`Coba eksekusi ulang pembelian upstream untuk ${invoice}? Pastikan saldo bot Telegram sudah terisi.`)) return;
-
-  try {
-    const res = await adminFetch('/api/admin/retry', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invoice })
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Fulfillment sukses! Lisensi berhasil didapat. 🎉');
-      await loadOrders();
-      await loadStats();
-    } else {
-      alert('Gagal: ' + (json.error || 'Upstream error'));
-    }
-  } catch (err) {
-    alert('Error: ' + err.message);
-  }
-}
-
-async function forceFulfillOrder(invoice) {
-  if (!confirm(`Konfirmasi pembelian paksa untuk invoice ${invoice}?\nSistem akan memotong saldo bot Telegram Anda sesuai harga modal saat ini.`)) return;
-
-  try {
-    const res = await adminFetch(`/api/admin/orders/${encodeURIComponent(invoice)}/force-fulfill`, {
-      method: 'POST'
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Pesanan berhasil dibeli dan dipenuhi! 🎉');
-      await loadOrders();
-      await loadStats();
-    } else {
-      alert('Gagal: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Error: ' + err.message);
-  }
-}
-
-async function manualPaidAndFulfill(invoice) {
-  alert('Fitur pembayaran manual telah dinonaktifkan demi keselamatan dan integritas transaksi toko.');
-}
-
-async function markRefundedOrder(invoice) {
-  if (!confirm(`Tandai pesanan ${invoice} sebagai telah di-refund manual?\nPastikan Anda sudah mengembalikan dana ke pembeli melalui CS.`)) return;
-
-  try {
-    const res = await adminFetch(`/api/admin/orders/${encodeURIComponent(invoice)}/mark-refunded`, {
-      method: 'POST'
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Pesanan berhasil ditandai sebagai REFUNDED. 💸');
-      await loadOrders();
-      await loadStats();
-    } else {
-      alert('Gagal: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Error: ' + err.message);
-  }
-}
-
-// -------------------------------------------------------------
-// 4. SETTINGS LOGIC
-// -------------------------------------------------------------
-async function loadSettings() {
-  const usdInput = document.getElementById('cfgUsdRate');
-  if (!usdInput) return;
-
-  try {
-    const res = await adminFetch('/api/admin/settings');
-    if (!res) return;
-    const json = await res.json();
-    if (json.success && json.data) {
-      usdInput.value = json.data.usd_rate || 18000;
-      document.getElementById('cfgMarginPct').value = json.data.margin_percent || 25;
-      document.getElementById('cfgMarginFixed').value = json.data.margin_fixed || 2000;
-      const maxSurge = document.getElementById('cfgMaxSurgePct');
-      if (maxSurge) maxSurge.value = json.data.max_surge_disable_percent || 50;
-
-      const dcSwitch = document.getElementById('cfgDigitalCoreEnabled');
-      if (dcSwitch) {
-        const isDcOn = json.data.digitalcore_enabled !== 'false';
-        dcSwitch.checked = isDcOn;
-        updateDcSwitchBadge(isDcOn);
-      }
-
-      const silvexSwitch = document.getElementById('cfgSilvexEnabled');
-      if (silvexSwitch) {
-        const isSilvexOn = json.data.silvex_enabled !== 'false';
-        silvexSwitch.checked = isSilvexOn;
-        updateSilvexSwitchBadge(isSilvexOn);
-      }
-    }
-  } catch (err) {
-    console.error('Failed to load settings:', err);
-  }
-}
-
-function updateDcSwitchBadge(isOn) {
-  const badge = document.getElementById('badgeDcSwitchState');
-  if (badge) {
-    if (isOn) {
-      badge.style.background = 'rgba(16, 185, 129, 0.2)';
-      badge.style.color = '#34d399';
-      badge.textContent = '● ON (AKTIF)';
-    } else {
-      badge.style.background = 'rgba(239, 68, 68, 0.2)';
-      badge.style.color = '#f87171';
-      badge.textContent = '● OFF (NONAKTIF)';
-    }
-  }
-  const dcStatus = document.getElementById('settingsDcStatus');
-  if (dcStatus) {
-    if (isOn) {
-      dcStatus.style.color = '#10b981';
-      dcStatus.textContent = '● https://digitalcore.top (Tarik API Aktif)';
-    } else {
-      dcStatus.style.color = '#f87171';
-      dcStatus.textContent = '○ Nonaktif (Toko Khusus Produk Mandiri)';
-    }
-  }
-}
-
-function updateSilvexSwitchBadge(isOn) {
-  const badge = document.getElementById('badgeSilvexSwitchState');
-  if (badge) {
-    if (isOn) {
-      badge.style.background = 'rgba(16, 185, 129, 0.2)';
-      badge.style.color = '#34d399';
-      badge.textContent = '● ON (AKTIF)';
-    } else {
-      badge.style.background = 'rgba(239, 68, 68, 0.2)';
-      badge.style.color = '#f87171';
-      badge.textContent = '● OFF (NONAKTIF)';
-    }
-  }
-  const silvexStatus = document.getElementById('settingsSilvexStatus');
-  if (silvexStatus) {
-    if (isOn) {
-      silvexStatus.style.color = '#a855f7';
-      silvexStatus.textContent = '● silvex-ai.com (Tarik API Aktif)';
-    } else {
-      silvexStatus.style.color = '#f87171';
-      silvexStatus.textContent = '○ Nonaktif (Silvex AI Dimatikan)';
-    }
-  }
-}
-
-async function saveSettings() {
-  const btn = document.getElementById('btnSaveSettings');
-  if (!btn) return;
-
-  const usdRateVal = parseFloat(document.getElementById('cfgUsdRate')?.value) || 0;
-  if (usdRateVal < 16000) {
-    alert('Nilai kurs USD/USDT tidak boleh kurang dari Rp 16.000 untuk mencegah kerugian finansial toko!');
-    document.getElementById('cfgUsdRate')?.focus();
-    return;
-  }
-
-  btn.disabled = true;
-  btn.innerText = 'Menyimpan...';
-
-  const dcSwitch = document.getElementById('cfgDigitalCoreEnabled');
-  const silvexSwitch = document.getElementById('cfgSilvexEnabled');
-  const body = {
-    usd_rate: document.getElementById('cfgUsdRate').value,
-    margin_percent: document.getElementById('cfgMarginPct').value,
-    margin_fixed: document.getElementById('cfgMarginFixed').value,
-    max_surge_disable_percent: document.getElementById('cfgMaxSurgePct')?.value || "50",
-    digitalcore_enabled: dcSwitch ? (dcSwitch.checked ? "true" : "false") : "true",
-    silvex_enabled: silvexSwitch ? (silvexSwitch.checked ? "true" : "false") : "true"
-  };
-
-  try {
-    const res = await adminFetch('/api/admin/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Pengaturan kurs, margin, dan CS berhasil disimpan! ✨');
-    } else {
-      alert('Gagal menyimpan: ' + (json.error || 'Server error'));
-    }
-
-  } catch (err) {
-    alert('Error: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.innerText = 'Simpan Perubahan';
-  }
-}
-
-// -------------------------------------------------------------
-// APP-SHELL NAVIGATION (SIDEBAR, DRAWER, & MOBILE BOTTOM NAV)
-// -------------------------------------------------------------
-function setupAppShellNavigation() {
-  const currentPath = window.location.pathname.replace(/\.html$/, '');
-
-  // 1. Sidebar Links active state
-  document.querySelectorAll('.admin-sidebar-link').forEach(link => {
-    const href = link.getAttribute('href');
-    if (!href) return;
-    const cleanHref = href.replace(/\.html$/, '');
-    if (cleanHref === currentPath || (cleanHref !== '/admin' && currentPath === cleanHref)) {
-      link.classList.add('active');
-    } else if (cleanHref === '/admin' && (currentPath === '/admin' || currentPath === '/admin/')) {
-      link.classList.add('active');
-    }
-  });
-
-  // 2. Bottom Nav active state
-  document.querySelectorAll('.bottom-nav-item').forEach(item => {
-    const href = item.getAttribute('href');
-    if (!href) return;
-    const cleanHref = href.replace(/\.html$/, '');
-    if (cleanHref === currentPath || (cleanHref === '/admin' && (currentPath === '/admin' || currentPath === '/admin/'))) {
-      item.classList.add('active');
-    }
-  });
-
-  // 3. Mobile Hamburger & Drawer Toggle
-  const sidebar = document.getElementById('adminSidebar');
-  const drawerOverlay = document.getElementById('adminDrawerOverlay');
-  const hamburgerBtn = document.getElementById('adminHamburgerBtn');
-  const bottomNavMenuBtn = document.getElementById('btnBottomNavMenu');
-
-  function openSidebar() {
-    sidebar?.classList.add('open');
-    drawerOverlay?.classList.add('active');
+    modalEl.classList.add('open');
     document.body.style.overflow = 'hidden';
   }
 
-  function closeSidebar() {
-    sidebar?.classList.remove('open');
-    drawerOverlay?.classList.remove('active');
-    document.body.style.overflow = '';
+  function closeModal(modalEl) {
+    if (!modalEl) return;
+    modalEl.classList.remove('open');
+    if (modalEl.id === 'announcementTestModal') {
+      modalEl.style.display = 'none';
+    }
+    const stillOpen = document.querySelector('.modal-overlay.open');
+    if (!stillOpen) {
+      document.body.style.overflow = '';
+    }
   }
 
-  hamburgerBtn?.addEventListener('click', openSidebar);
-  bottomNavMenuBtn?.addEventListener('click', openSidebar);
-  drawerOverlay?.addEventListener('click', closeSidebar);
-
-  // Close sidebar on link click on mobile
-  document.querySelectorAll('.admin-sidebar-link').forEach(link => {
-    link.addEventListener('click', () => {
-      if (window.innerWidth < 1024) closeSidebar();
-    });
-  });
-}
-
-// -------------------------------------------------------------
-// 5. INITIALIZATION & EVENT LISTENERS
-// -------------------------------------------------------------
-function ensureSupportNavLink() {
-  const sidebar = document.querySelector('.admin-sidebar-content');
-  if (!sidebar) return;
-
-  const existing = sidebar.querySelector('a[href="/admin/support"]');
-  if (existing) {
-    if (window.location.pathname.startsWith('/admin/support')) existing.classList.add('active');
-    return;
-  }
-
-  let target = null;
-  sidebar.querySelectorAll('.admin-nav-group').forEach((group) => {
-    const title = group.querySelector('.admin-nav-group-title');
-    if (title && /Sistem/i.test(title.textContent)) target = group;
-  });
-  if (!target) return;
-
-  const link = document.createElement('a');
-  link.href = '/admin/support';
-  link.className = 'admin-sidebar-link' + (window.location.pathname.startsWith('/admin/support') ? ' active' : '');
-  link.innerHTML = '<span class="nav-icon">🔗</span><span class="nav-label">Bantuan &amp; Sosial</span>';
-  const settingsLink = target.querySelector('a[href="/admin/settings"]');
-  target.insertBefore(link, settingsLink || null);
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  ensureSupportNavLink();
-  setupAppShellNavigation();
-  loadStats();
-  loadAdminProducts();
-  loadOrders();
-  loadSettings();
-  loadLastLoginInfo();
-  loadDatabaseStats();
-  setupDbMaintenanceUI();
-
-  // Refresh Button
-  document.getElementById('btnRefreshStats')?.addEventListener('click', () => {
-    loadStats();
-    loadAdminProducts();
-    loadOrders();
-    loadSettings();
-    loadLastLoginInfo();
-    loadDatabaseStats();
-    if (typeof loadLocalProducts === 'function' && document.getElementById('localProductsTableBody')) {
-      loadLocalProducts();
-    }
-    if (document.getElementById('reviewsPageWrap')) {
-      loadEtalaseProducts();
-      loadAdminReviews();
-    }
-    if (document.getElementById('adminSilvexTableBody')) {
-      loadSilvexProducts();
-    }
-    showToast('Data diperbarui 🔄');
-  });
-
-  // Logout Button (Header & Sidebar)
-  document.querySelectorAll('#btnLogout, #btnLogoutSidebar, .btn-admin-logout').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      localStorage.removeItem('digimest_admin_token');
-      localStorage.removeItem('Digimest_admin_token');
-      localStorage.removeItem('storeku_admin_token');
-      const logoutUrl = window.digimestApi ? window.digimestApi('/api/admin/logout') : '/api/admin/logout';
-      try {
-        await fetch(logoutUrl, { method: 'POST' });
-      } catch (e) {}
-      window.location.href = '/admin/login';
-    });
-  });
-
-  // Settings Save & DigitalCore / Silvex Switch
-  document.getElementById('btnSaveSettings')?.addEventListener('click', saveSettings);
-  document.getElementById('cfgDigitalCoreEnabled')?.addEventListener('change', (e) => {
-    updateDcSwitchBadge(e.target.checked);
-  });
-  document.getElementById('cfgSilvexEnabled')?.addEventListener('change', (e) => {
-    updateSilvexSwitchBadge(e.target.checked);
-  });
-
-  // Product Filter Tabs & Search
-  document.querySelectorAll('[data-pfilter]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      document.querySelectorAll('[data-pfilter]').forEach(b => b.classList.remove('active'));
-      e.target.classList.add('active');
-      currentProductFilter = e.target.dataset.pfilter;
-      applyProductFilter();
-    });
-  });
-
-  document.getElementById('searchProdInput')?.addEventListener('input', applyProductFilter);
-
-  // Edit Product Modal
-  document.getElementById('closeEditModalBtn')?.addEventListener('click', closeEditProductModal);
-  document.getElementById('btnCancelEdit')?.addEventListener('click', closeEditProductModal);
-  document.getElementById('btnSaveProduct')?.addEventListener('click', saveProductOverride);
-  document.getElementById('btnResetProduct')?.addEventListener('click', resetProductOverride);
-
-  // Order Filters & Search
-  document.querySelectorAll('[data-order-filter]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      document.querySelectorAll('[data-order-filter]').forEach(b => b.classList.remove('active'));
-      e.target.classList.add('active');
-      currentOrderFilter = e.target.dataset.orderFilter;
-      loadOrders();
-    });
-  });
-
-  document.getElementById('searchOrderInput')?.addEventListener('input', applyOrderFilter);
-  document.getElementById('closeDetailModalBtn')?.addEventListener('click', () => {
-    document.getElementById('orderDetailModal')?.classList.remove('open');
-  });
-
-  // DigitalCore & Silvex Check Connection
-  document.getElementById('btnCheckDcTop')?.addEventListener('click', checkDigitalCore);
-  document.getElementById('btnCheckDcCard')?.addEventListener('click', checkDigitalCore);
-  document.getElementById('btnCheckDcSettings')?.addEventListener('click', checkDigitalCore);
-  document.getElementById('btnCheckSilvexTop')?.addEventListener('click', checkSilvexAI);
-  document.getElementById('btnCheckSilvexCard')?.addEventListener('click', checkSilvexAI);
-  document.getElementById('btnCheckSilvexPage')?.addEventListener('click', checkSilvexAI);
-  document.getElementById('btnCheckSilvexSettings')?.addEventListener('click', checkSilvexAI);
-  document.getElementById('closeDcModalBtn')?.addEventListener('click', () => {
-    document.getElementById('dcCheckModal')?.classList.remove('open');
-  });
-  document.getElementById('closeDcModalBtn2')?.addEventListener('click', () => {
-    document.getElementById('dcCheckModal')?.classList.remove('open');
-  });
-
-  // Last Login History Modal Handlers
-  document.getElementById('btnOpenLoginHistory')?.addEventListener('click', openLoginHistoryModal);
-  document.getElementById('closeLoginModalBtn')?.addEventListener('click', () => {
-    document.getElementById('loginHistoryModal')?.classList.remove('open');
-  });
-  document.getElementById('closeLoginModalBtn2')?.addEventListener('click', () => {
-    document.getElementById('loginHistoryModal')?.classList.remove('open');
-  });
-
-  // Security Page Handlers
-  if (document.getElementById('secLogsTableBody')) {
-    loadSecurityStats();
-    loadSecurityLogs();
-
-    document.getElementById('btnRefreshSecurity')?.addEventListener('click', () => {
-      loadSecurityStats();
-      loadSecurityLogs();
-      showToast('Log keamanan diperbarui 🔄');
-    });
-
-    document.querySelectorAll('[data-sec-filter]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        document.querySelectorAll('[data-sec-filter]').forEach(b => b.classList.remove('active'));
-        e.target.classList.add('active');
-        currentSecFilter = e.target.dataset.secFilter;
-        secCurrentPage = 1;
-        loadSecurityLogs();
-      });
-    });
-
-    // Sort buttons
-    const btnDesc = document.getElementById('btnSecOrderDesc');
-    const btnAsc = document.getElementById('btnSecOrderAsc');
-    if (btnDesc && btnAsc) {
-      btnDesc.addEventListener('click', () => {
-        if (secCurrentOrder === 'desc') return;
-        secCurrentOrder = 'desc';
-        btnDesc.style.background = 'rgba(99, 102, 241, 0.3)';
-        btnDesc.style.color = '#fff';
-        btnDesc.style.fontWeight = '600';
-        btnAsc.style.background = 'transparent';
-        btnAsc.style.color = 'var(--text-muted)';
-        btnAsc.style.fontWeight = '500';
-        secCurrentPage = 1;
-        loadSecurityLogs();
-      });
-
-      btnAsc.addEventListener('click', () => {
-        if (secCurrentOrder === 'asc') return;
-        secCurrentOrder = 'asc';
-        btnAsc.style.background = 'rgba(99, 102, 241, 0.3)';
-        btnAsc.style.color = '#fff';
-        btnAsc.style.fontWeight = '600';
-        btnDesc.style.background = 'transparent';
-        btnDesc.style.color = 'var(--text-muted)';
-        btnDesc.style.fontWeight = '500';
-        secCurrentPage = 1;
-        loadSecurityLogs();
-      });
-    }
-
-    // Limit select handler
-    document.getElementById('secLimitSelect')?.addEventListener('change', (e) => {
-      const val = parseInt(e.target.value, 10);
-      if (!isNaN(val) && val > 0) {
-        secCurrentLimit = val;
-        secCurrentPage = 1;
-        loadSecurityLogs();
+  function setupGlobalModalDismiss() {
+    document.addEventListener('click', (e) => {
+      const overlay = e.target && e.target.classList && e.target.classList.contains('modal-overlay')
+        ? e.target
+        : null;
+      if (overlay && overlay.classList.contains('open')) {
+        closeModal(overlay);
       }
     });
 
-    // Pagination buttons
-    document.getElementById('btnSecPrev')?.addEventListener('click', () => {
-      if (secCurrentPage > 1) {
-        secCurrentPage--;
-        loadSecurityLogs();
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const openModals = Array.from(document.querySelectorAll('.modal-overlay.open'));
+      if (openModals.length > 0) {
+        closeModal(openModals[openModals.length - 1]);
+        return;
+      }
+      const sidebar = document.getElementById('adminSidebar');
+      const drawerOverlay = document.getElementById('adminDrawerOverlay');
+      if (sidebar && sidebar.classList.contains('open')) {
+        sidebar.classList.remove('open');
+        if (drawerOverlay) drawerOverlay.classList.remove('active');
+        document.body.style.overflow = '';
       }
     });
+  }
 
-    document.getElementById('btnSecNext')?.addEventListener('click', () => {
-      const totalPages = Math.max(1, Math.ceil(secTotalCount / secCurrentLimit));
-      if (secCurrentPage < totalPages) {
-        secCurrentPage++;
-        loadSecurityLogs();
-      }
-    });
-
-    let secSearchTimer = null;
-    document.getElementById('secSearchInput')?.addEventListener('input', () => {
-      clearTimeout(secSearchTimer);
-      secCurrentPage = 1;
-      secSearchTimer = setTimeout(loadSecurityLogs, 300);
+  function stableCompareText(a, b) {
+    return String(a || '').toLowerCase().localeCompare(String(b || '').toLowerCase(), 'id', {
+      sensitivity: 'base',
+      numeric: true,
     });
   }
 
-  // Local Products Page Handlers
-  if (document.getElementById('localProductsTableBody')) {
-    loadLocalProducts();
-    setupLocalProductsUI();
-  }
+  function sortItemsByMode(list, mode, accessors) {
+    const arr = Array.isArray(list) ? list.slice() : [];
+    const getName = accessors.getName || ((x) => x.name || '');
+    const getKey = accessors.getKey || ((x) => x.slug || x.id || '');
+    const getPrice = accessors.getPrice || ((x) => Number(x.price_idr) || 0);
+    const getStock = accessors.getStock || ((x) => Number(x.stock) || 0);
+    const isCustom = accessors.isCustom || ((x) => Boolean(x.is_customized));
+    const isPending = accessors.isPending || ((x) => !x.is_translated);
 
-  // Reviews & Etalase Page Handlers
-  if (document.getElementById('reviewsPageWrap')) {
-    setupReviewsPageUI();
-    loadEtalaseProducts();
-    loadAdminReviews();
-  }
-
-  // Multilingual Translations Page Handlers
-  if (document.getElementById('translationsTableBody')) {
-    loadTranslations();
-    setupTranslationsUI();
-  }
-
-  // Silvex AI Products Page Handlers
-  if (document.getElementById('adminSilvexTableBody')) {
-    loadSilvexProducts();
-    setupSilvexUI();
-  }
-
-  // Setup Manual Deliver UI (Orders & Dashboard)
-  setupManualDeliverUI();
-
-  // Close modals on backdrop click
-  window.addEventListener('click', (e) => {
-    if (e.target.classList.contains('modal-overlay')) {
-      closeEditProductModal();
-      closeEditSilvexModal();
-      document.getElementById('orderDetailModal')?.classList.remove('open');
-      document.getElementById('dcCheckModal')?.classList.remove('open');
-      document.getElementById('loginHistoryModal')?.classList.remove('open');
-      document.getElementById('dbMaintenanceModal')?.classList.remove('open');
-      document.getElementById('localProductModal')?.classList.remove('open');
-      document.getElementById('quickKeysModal')?.classList.remove('open');
-      document.getElementById('manualDeliverModal')?.classList.remove('open');
-      document.getElementById('editTransModal')?.classList.remove('open');
-      document.getElementById('editSilvexModal')?.classList.remove('open');
-    }
-  });
-});
-
-// -------------------------------------------------------------
-// 5. DIGITALCORE CONNECTION TEST ENGINE
-// -------------------------------------------------------------
-async function checkDigitalCore() {
-  const modal = document.getElementById('dcCheckModal');
-  const modalBody = document.getElementById('dcModalBody');
-  const modalTitle = document.getElementById('dcModalTitle');
-  const badge = document.getElementById('apiStatusBadge');
-
-  if (modal && modalBody) {
-    modalTitle.textContent = '🔍 Memeriksa Koneksi DigitalCore...';
-    modalBody.innerHTML = `
-      <div style="text-align: center; padding: 24px 0;">
-        <div style="font-size: 2rem; margin-bottom: 8px;">⏳</div>
-        <div style="font-weight: 700; color: #fff;">Sedang Menghubungi Server DigitalCore...</div>
-        <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;">Mengetes endpoint /api/user/me dengan API Key terpasang</div>
-      </div>
-    `;
-    modal.classList.add('open');
-  }
-
-  try {
-    const res = await adminFetch('/api/admin/digitalcore/check');
-    if (!res) {
-      if (modalBody) {
-        modalBody.innerHTML = `<div style="color: #f87171;">Sesi admin tidak valid atau tidak dapat terhubung ke backend.</div>`;
+    arr.sort((a, b) => {
+      let diff = 0;
+      switch (mode) {
+        case 'name-desc':
+          diff = stableCompareText(getName(b), getName(a));
+          break;
+        case 'price-asc':
+          diff = getPrice(a) - getPrice(b);
+          break;
+        case 'price-desc':
+          diff = getPrice(b) - getPrice(a);
+          break;
+        case 'stock-asc':
+          diff = getStock(a) - getStock(b);
+          break;
+        case 'stock-desc':
+        case 'keys-desc':
+          diff = getStock(b) - getStock(a);
+          break;
+        case 'keys-asc':
+          diff = getStock(a) - getStock(b);
+          break;
+        case 'custom-first':
+          diff = (isCustom(b) ? 1 : 0) - (isCustom(a) ? 1 : 0);
+          break;
+        case 'pending-first':
+          diff = (isPending(b) ? 1 : 0) - (isPending(a) ? 1 : 0);
+          break;
+        case 'name-asc':
+        default:
+          diff = stableCompareText(getName(a), getName(b));
+          break;
       }
+      if (diff !== 0) return diff;
+      const nameDiff = stableCompareText(getName(a), getName(b));
+      if (nameDiff !== 0) return nameDiff;
+      return stableCompareText(getKey(a), getKey(b));
+    });
+    return arr;
+  }
+
+  function paginateList(items, page, perPage) {
+    const list = Array.isArray(items) ? items : [];
+    const total = list.length;
+    const size = Math.max(1, Number(perPage) || 25);
+    const totalPages = Math.max(1, Math.ceil(total / size));
+    const safePage = Math.min(Math.max(1, Number(page) || 1), totalPages);
+    const startIdx = total === 0 ? 0 : (safePage - 1) * size;
+    const slice = list.slice(startIdx, startIdx + size);
+    return {
+      slice,
+      page: safePage,
+      perPage: size,
+      total,
+      totalPages,
+      startIdx,
+      endIdx: Math.min(startIdx + slice.length, total),
+    };
+  }
+
+  function renderPaginationBar(container, pageInfo, totalItems, onUpdate, options = {}) {
+    if (!container) return;
+    const total = Number(totalItems ?? pageInfo.total) || 0;
+    if (total === 0) {
+      container.innerHTML = '';
       return;
     }
 
-    const json = await res.json();
-    const data = json.data || {};
+    const size = Math.max(1, Number(pageInfo.perPage) || 25);
+    const totalPages = Math.max(1, Math.ceil(total / size));
+    const page = Math.min(Math.max(1, Number(pageInfo.page) || 1), totalPages);
+    const startIdx = (page - 1) * size + 1;
+    const endIdx = Math.min(page * size, total);
+    const perPageOptions = options.perPageOptions || [25, 50, 100];
 
-    if (json.success && data.success) {
-      // Update balance & orders on screen immediately
-      const dcBalEl = document.getElementById('statDcBalance');
-      if (dcBalEl) {
-        dcBalEl.textContent = `$${(data.balance || 0).toFixed(2)}`;
-        dcBalEl.style.color = (data.balance >= 5.0) ? '#10b981' : '#f87171';
+    const optsHtml = perPageOptions
+      .map((val) => `<option value="${val}"${val === size ? ' selected' : ''}>${val}</option>`)
+      .join('');
+
+    container.className = 'admin-pagination';
+    container.innerHTML = `
+      <div class="admin-pagination-info">
+        Menampilkan <strong>${startIdx}–${endIdx}</strong> dari <strong>${total}</strong> data
+      </div>
+      <div class="admin-pagination-controls">
+        ${
+          perPageOptions.length > 1
+            ? `<label style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;color:var(--text-muted);margin-right:4px;">
+                <span>Baris:</span>
+                <select class="admin-page-select" data-pg-size aria-label="Baris per halaman">${optsHtml}</select>
+              </label>`
+            : ''
+        }
+        <button type="button" class="btn-nav" data-pg-act="prev" ${page <= 1 ? 'disabled' : ''}>‹ Sebelumnya</button>
+        <span class="admin-page-indicator">Hal ${page} / ${totalPages}</span>
+        <button type="button" class="btn-nav" data-pg-act="next" ${page >= totalPages ? 'disabled' : ''}>Berikutnya ›</button>
+      </div>
+    `;
+
+    const prevBtn = container.querySelector('[data-pg-act="prev"]');
+    const nextBtn = container.querySelector('[data-pg-act="next"]');
+    const sizeSelect = container.querySelector('[data-pg-size]');
+
+    if (prevBtn) {
+      prevBtn.addEventListener('click', () => {
+        if (page > 1) onUpdate({ page: page - 1, perPage: size });
+      });
+    }
+    if (nextBtn) {
+      nextBtn.addEventListener('click', () => {
+        if (page < totalPages) onUpdate({ page: page + 1, perPage: size });
+      });
+    }
+    if (sizeSelect) {
+      sizeSelect.addEventListener('change', () => {
+        const nextSize = parseInt(sizeSelect.value, 10) || 25;
+        onUpdate({ page: 1, perPage: nextSize });
+      });
+    }
+  }
+
+  function restoreScrollAndFocusRow(tbody, focusKey, savedScrollY) {
+    requestAnimationFrame(() => {
+      if (typeof savedScrollY === 'number' && !Number.isNaN(savedScrollY)) {
+        window.scrollTo(0, savedScrollY);
       }
+      if (!tbody || !focusKey) return;
+      const rows = Array.from(tbody.querySelectorAll('tr[data-row-key]'));
+      const row = rows.find((r) => r.getAttribute('data-row-key') === String(focusKey));
+      if (!row) return;
+
+      const rect = row.getBoundingClientRect();
+      if (rect.top < 76 || rect.bottom > window.innerHeight - 24) {
+        row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      row.classList.remove('row-just-saved');
+      void row.offsetWidth;
+      row.classList.add('row-just-saved');
+      setTimeout(() => row.classList.remove('row-just-saved'), 1950);
+    });
+  }
+
+  function registerPageRefresh(fn) {
+    activePageRefresh = fn;
+  }
+
+  // =========================================================================
+  // 3. APP SHELL NAVIGATION, LIVE TOPBAR BALANCES & CONNECTION CHECKS
+  // =========================================================================
+
+  function hydrateTopbarBalances(dcBalance, silvexBalance) {
+    const dcTop = document.getElementById('statDcBalanceTop');
+    const silTop = document.getElementById('statSilvexBalanceTop');
+    if (dcTop && dcBalance !== undefined && dcBalance !== null) {
+      dcTop.textContent = formatUSD(dcBalance);
+    }
+    if (silTop && silvexBalance !== undefined && silvexBalance !== null) {
+      silTop.textContent = formatUSD(silvexBalance);
+    }
+    const silCard = document.getElementById('cntSilvexBalance');
+    if (silCard && silvexBalance !== undefined && silvexBalance !== null) {
+      silCard.textContent = formatUSD(silvexBalance);
+    }
+    try {
+      sessionStorage.setItem(
+        BALANCE_CACHE_KEY,
+        JSON.stringify({
+          dc: Number(dcBalance) || 0,
+          silvex: Number(silvexBalance) || 0,
+          ts: Date.now(),
+        })
+      );
+    } catch (_) {}
+  }
+
+  function restoreCachedTopbarBalances() {
+    try {
+      const raw = sessionStorage.getItem(BALANCE_CACHE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || Date.now() - (parsed.ts || 0) > BALANCE_CACHE_TTL_MS) return false;
+      const dcTop = document.getElementById('statDcBalanceTop');
+      const silTop = document.getElementById('statSilvexBalanceTop');
+      const silCard = document.getElementById('cntSilvexBalance');
+      if (dcTop && parsed.dc !== undefined) dcTop.textContent = formatUSD(parsed.dc);
+      if (silTop && parsed.silvex !== undefined) silTop.textContent = formatUSD(parsed.silvex);
+      if (silCard && parsed.silvex !== undefined) silCard.textContent = formatUSD(parsed.silvex);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function loadLastLoginTopbar() {
+    const el = document.getElementById('topbarLastLoginLoc');
+    if (!el) return;
+    try {
+      const res = await adminFetch('/api/admin/last-login');
+      if (!res) return;
+      const json = await res.json();
+      if (!json.success || !json.data) return;
+      const info = json.data.last_login || json.data.current_login;
+      if (!info) return;
+      const ip = info.ip_address || '-';
+      const loc = info.location || '';
+      const timeStr = info.login_at ? formatShortTimeWIB(info.login_at) : '';
+      el.textContent = `Sesi: ${ip}${loc ? ` (${loc})` : ''}${timeStr ? ` · ${timeStr}` : ''}`;
+    } catch (_) {
+      el.textContent = 'Sesi admin aktif';
+    }
+  }
+
+  async function loadStats({ force = false } = {}) {
+    if (!getToken()) return;
+    if (!force) {
+      restoreCachedTopbarBalances();
+    }
+    if (!force && Date.now() - lastStatsFetchAt < 8000) return;
+    lastStatsFetchAt = Date.now();
+
+    try {
+      const res = await adminFetch('/api/admin/stats');
+      if (!res) return;
+      const json = await res.json();
+      if (!json.success || !json.data) return;
+      const d = json.data;
+
+      hydrateTopbarBalances(d.digitalcore_balance, d.silvex_balance);
+
+      const revEl = document.getElementById('statRevenue');
+      if (revEl) revEl.textContent = formatIDR(d.total_revenue_idr);
+      const paidEl = document.getElementById('statPaidCount');
+      if (paidEl) paidEl.textContent = String(Number(d.paid_orders) || 0);
+
+      const dcBalEl = document.getElementById('statDcBalance');
+      if (dcBalEl) dcBalEl.textContent = formatUSD(d.digitalcore_balance);
       const dcOrdEl = document.getElementById('statDcOrders');
       if (dcOrdEl) {
-        dcOrdEl.textContent = data.total_orders || '0';
-      }
-      if (badge) {
-        badge.className = 'badge badge-stock';
-        badge.textContent = `● DC Terhubung ($${(data.balance || 0).toFixed(2)})`;
+        dcOrdEl.textContent = d.digitalcore_connected
+          ? `${d.digitalcore_orders || '0'} (Online)`
+          : `Offline (${d.digitalcore_error || 'tidak terhubung'})`;
       }
 
-      showToast(`Koneksi DigitalCore Sukses! Saldo: $${(data.balance || 0).toFixed(2)}`);
-
-      if (modalBody) {
-        modalTitle.textContent = '✅ Koneksi DigitalCore Berhasil';
-        modalBody.innerHTML = `
-          <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
-            <div style="font-weight: 700; color: #34d399; font-size: 0.95rem; margin-bottom: 4px;">● Status: TERHUBUNG (HTTP ${data.http_status})</div>
-            <div style="color: #cbd5e1; font-size: 0.82rem;">${escapeHtml(data.message || 'API Key valid dan upstream merespons normal.')}</div>
-          </div>
-
-          <table style="width: 100%; border-collapse: collapse; font-size: 0.84rem;">
-            <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
-              <td style="padding: 8px 0; color: var(--text-muted);">Saldo Bot Realtime</td>
-              <td style="padding: 8px 0; font-weight: 800; font-family: var(--font-mono); font-size: 1.1rem; color: #10b981; text-align: right;">$${(data.balance || 0).toFixed(2)} USD</td>
-            </tr>
-            <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
-              <td style="padding: 8px 0; color: var(--text-muted);">Total Order Upstream</td>
-              <td style="padding: 8px 0; font-weight: 700; color: #fff; text-align: right;">${escapeHtml(data.total_orders || '0')} order</td>
-            </tr>
-            <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
-              <td style="padding: 8px 0; color: var(--text-muted);">Base URL</td>
-              <td style="padding: 8px 0; font-family: var(--font-mono); color: #93c5fd; text-align: right;">${escapeHtml(data.base_url || '-')}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: var(--text-muted);">API Key</td>
-              <td style="padding: 8px 0; font-family: var(--font-mono); color: #cbd5e1; text-align: right;"><code>${escapeHtml(data.api_key_masked || '-')}</code></td>
-            </tr>
-          </table>
-
-          ${data.raw_response ? `
-            <div style="margin-top: 14px;">
-              <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">Respon Mentah Upstream:</div>
-              <pre style="background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.08); padding: 8px; border-radius: 6px; font-size: 0.75rem; color: #94a3b8; overflow-x: auto; max-height: 120px;">${escapeHtml(data.raw_response)}</pre>
-            </div>
-          ` : ''}
-        `;
-      }
-    } else {
-      if (badge) {
-        badge.className = 'badge badge-stock empty';
-        badge.textContent = '● DC Disconnected / Error';
+      const silBalEl = document.getElementById('statSilvexBalance');
+      if (silBalEl) silBalEl.textContent = formatUSD(d.silvex_balance);
+      const silStatEl = document.getElementById('statSilvexStatus');
+      if (silStatEl) {
+        silStatEl.textContent = d.silvex_connected
+          ? 'Online · Aktif'
+          : `Offline (${d.silvex_error || 'periksa konfigurasi'})`;
       }
 
-      showToast('Gagal terhubung ke DigitalCore.');
+      const todayRevEl = document.getElementById('statTodayRevenue');
+      if (todayRevEl) todayRevEl.textContent = formatIDR(d.today_revenue_idr);
+      const todayOrdEl = document.getElementById('statTodayOrders');
+      if (todayOrdEl) todayOrdEl.textContent = String(Number(d.today_orders) || 0);
 
-      if (modalBody) {
-        modalTitle.textContent = '⚠️ Gagal Terhubung ke DigitalCore';
-        modalBody.innerHTML = `
-          <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
-            <div style="font-weight: 700; color: #f87171; font-size: 0.95rem; margin-bottom: 4px;">● Status: GAGAL (HTTP ${data.http_status || '-'})</div>
-            <div style="color: #cbd5e1; font-size: 0.82rem;">${escapeHtml(data.message || json.error || 'Server DigitalCore menolak permintaan.')}</div>
-          </div>
+      const pendEl = document.getElementById('statPendingCount');
+      if (pendEl) pendEl.textContent = String(Number(d.pending_orders) || 0);
+      const failEl = document.getElementById('statFailedCount');
+      if (failEl) failEl.textContent = String(Number(d.failed_orders) || 0);
 
-          <table style="width: 100%; border-collapse: collapse; font-size: 0.84rem;">
-            <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
-              <td style="padding: 8px 0; color: var(--text-muted);">Base URL</td>
-              <td style="padding: 8px 0; font-family: var(--font-mono); color: #93c5fd; text-align: right;">${escapeHtml(data.base_url || '-')}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: var(--text-muted);">API Key Terpasang</td>
-              <td style="padding: 8px 0; font-family: var(--font-mono); color: #cbd5e1; text-align: right;"><code>${escapeHtml(data.api_key_masked || '(kosong)')}</code></td>
-            </tr>
-          </table>
-
-          <div style="margin-top: 14px; background: rgba(255,255,255,0.03); border-radius: 8px; padding: 10px; font-size: 0.78rem; color: #94a3b8;">
-            💡 <strong>Panduan Solusi:</strong><br>
-            1. Periksa file <code>.env</code> di VPS, pastikan <code>DIGITALCORE_API_KEY</code> sudah terisi.<br>
-            2. Jika baru mengisi atau mengubah <code>.env</code>, jalankan <code>sudo systemctl restart storeku</code> di VPS agar aplikasi memuat key baru.
-          </div>
-
-          ${data.raw_response ? `
-            <div style="margin-top: 14px;">
-              <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">Respon Upstream:</div>
-              <pre style="background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.08); padding: 8px; border-radius: 6px; font-size: 0.75rem; color: #f87171; overflow-x: auto; max-height: 120px;">${escapeHtml(data.raw_response)}</pre>
-            </div>
-          ` : ''}
-        `;
+      const statusBadge = document.getElementById('apiStatusBadge');
+      if (statusBadge) {
+        if (d.digitalcore_connected || d.silvex_connected) {
+          statusBadge.className = 'badge badge-stock';
+          statusBadge.textContent = '● Upstream Terhubung';
+        } else {
+          statusBadge.className = 'badge badge-sold';
+          statusBadge.textContent = '● Periksa Koneksi API';
+        }
       }
-    }
-  } catch (err) {
-    if (modalBody) {
-      modalTitle.textContent = '❌ Terjadi Kesalahan Jaringan';
-      modalBody.innerHTML = `<div style="color: #f87171;">Tidak dapat mengirim request ke backend: ${escapeHtml(err.message)}</div>`;
-    }
+    } catch (_) {}
   }
-}
 
-async function checkSilvexAI() {
-  const modal = document.getElementById('dcCheckModal');
-  const modalBody = document.getElementById('dcModalBody');
-  const modalTitle = document.getElementById('dcModalTitle');
+  function renderConnectionModal(title, json) {
+    const modal = document.getElementById('dcCheckModal');
+    const titleEl = document.getElementById('dcModalTitle');
+    const bodyEl = document.getElementById('dcModalBody');
+    if (!modal || !bodyEl) return;
 
-  if (modal && modalBody) {
-    modalTitle.textContent = '🔍 Memeriksa Koneksi Silvex AI...';
-    modalBody.innerHTML = `
-      <div style="text-align: center; padding: 24px 0;">
-        <div style="font-size: 2rem; margin-bottom: 8px;">⏳</div>
-        <div style="font-weight: 700; color: #fff;">Sedang Menghubungi Server Silvex AI...</div>
-        <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;">Mengetes endpoint /balance dengan x-api-key terpasang</div>
+    if (titleEl) titleEl.textContent = title;
+    const d = (json && json.data) || {};
+    const ok = Boolean(json && json.success && d.success !== false);
+    const statusPill = ok
+      ? '<span class="status-pill paid">● Terhubung</span>'
+      : '<span class="status-pill failed">● Gagal Terhubung</span>';
+
+    bodyEl.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--admin-border);margin-bottom:12px;">
+        <span style="color:#94a3b8;font-size:0.82rem;">Status Koneksi</span>
+        ${statusPill}
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:12px;">
+        <div style="background:rgba(255,255,255,0.025);border:1px solid var(--admin-border);border-radius:8px;padding:10px;">
+          <div style="font-size:0.72rem;color:var(--text-muted);">Saldo Upstream</div>
+          <div class="mono-code" style="font-size:1.1rem;font-weight:700;color:#34d399;">${formatUSD(d.balance)}</div>
+        </div>
+        <div style="background:rgba(255,255,255,0.025);border:1px solid var(--admin-border);border-radius:8px;padding:10px;">
+          <div style="font-size:0.72rem;color:var(--text-muted);">HTTP Status / Orders</div>
+          <div class="mono-code" style="font-size:1.05rem;font-weight:700;color:#93c5fd;">${d.http_status || '-'} ${d.total_orders ? `· ${escapeHtml(d.total_orders)}` : ''}</div>
+        </div>
+      </div>
+      <div style="font-size:0.8rem;color:#cbd5e1;line-height:1.55;">
+        <div><strong>Endpoint:</strong> <span class="mono-code">${escapeHtml(d.base_url || '-')}</span></div>
+        <div><strong>API Key:</strong> <span class="mono-code">${escapeHtml(d.api_key_masked || '***')}</span></div>
+        <div><strong>Pesan:</strong> ${escapeHtml(d.message || json?.error || '-')}</div>
       </div>
     `;
-    modal.classList.add('open');
+    openModal(modal);
   }
 
-  try {
-    const res = await adminFetch('/api/admin/silvex/check');
-    if (!res) {
-      if (modalBody) {
-        modalBody.innerHTML = `<div style="color: #f87171;">Sesi admin tidak valid atau tidak dapat terhubung ke backend.</div>`;
-      }
-      return;
+  async function runProviderConnectionCheck(provider) {
+    const isSilvex = provider === 'SILVEX';
+    const endpoint = isSilvex ? '/api/admin/silvex/check' : '/api/admin/digitalcore/check';
+    const title = isSilvex ? '🤖 Hasil Cek Koneksi Silvex AI' : '⚡ Hasil Cek Koneksi DigitalCore API';
+
+    const modal = document.getElementById('dcCheckModal');
+    const titleEl = document.getElementById('dcModalTitle');
+    const bodyEl = document.getElementById('dcModalBody');
+    if (modal && bodyEl) {
+      if (titleEl) titleEl.textContent = title;
+      bodyEl.innerHTML = '<div style="padding:1.25rem;text-align:center;color:#94a3b8;">Memeriksa koneksi ke API upstream...</div>';
+      openModal(modal);
     }
 
-    const json = await res.json();
-    const data = json.data || {};
-
-    if (json.success && data.success) {
-      showToast(`Koneksi Silvex AI Sukses! Saldo: $${(data.balance || 0).toFixed(2)}`);
-
-      if (modalBody) {
-        modalTitle.textContent = '✅ Koneksi Silvex AI Berhasil';
-        modalBody.innerHTML = `
-          <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
-            <div style="font-weight: 700; color: #34d399; font-size: 0.95rem; margin-bottom: 4px;">● Status: TERHUBUNG (HTTP ${data.http_status})</div>
-            <div style="color: #cbd5e1; font-size: 0.82rem;">${escapeHtml(data.message || 'API Key valid dan reseller Silvex AI merespons normal.')}</div>
-          </div>
-
-          <table style="width: 100%; border-collapse: collapse; font-size: 0.84rem;">
-            <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
-              <td style="padding: 8px 0; color: var(--text-muted);">Saldo Dompet Silvex</td>
-              <td style="padding: 8px 0; font-weight: 800; font-family: var(--font-mono); font-size: 1.1rem; color: #a855f7; text-align: right;">$${(data.balance || 0).toFixed(2)} USD</td>
-            </tr>
-            <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
-              <td style="padding: 8px 0; color: var(--text-muted);">Base URL</td>
-              <td style="padding: 8px 0; font-family: var(--font-mono); color: #93c5fd; text-align: right;">${escapeHtml(data.base_url || 'https://silvex-ai.com/api/public/reseller')}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: var(--text-muted);">x-api-key Terpasang</td>
-              <td style="padding: 8px 0; font-family: var(--font-mono); color: #cbd5e1; text-align: right;"><code>${escapeHtml(data.api_key_masked || '***')}</code></td>
-            </tr>
-          </table>
-
-          ${data.raw_response ? `
-            <div style="margin-top: 14px;">
-              <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">Respon Mentah Upstream:</div>
-              <pre style="background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.08); padding: 8px; border-radius: 6px; font-size: 0.75rem; color: #94a3b8; overflow-x: auto; max-height: 120px;">${escapeHtml(data.raw_response)}</pre>
-            </div>
-          ` : ''}
-        `;
-      }
-    } else {
-      showToast('Gagal terhubung ke Silvex AI.');
-
-      if (modalBody) {
-        modalTitle.textContent = '⚠️ Gagal Terhubung ke Silvex AI';
-        modalBody.innerHTML = `
-          <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
-            <div style="font-weight: 700; color: #f87171; font-size: 0.95rem; margin-bottom: 4px;">● Status: GAGAL (HTTP ${data.http_status || '-'})</div>
-            <div style="color: #cbd5e1; font-size: 0.82rem;">${escapeHtml(data.message || json.error || 'Server Silvex AI menolak permintaan.')}</div>
-          </div>
-
-          <table style="width: 100%; border-collapse: collapse; font-size: 0.84rem;">
-            <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
-              <td style="padding: 8px 0; color: var(--text-muted);">Base URL</td>
-              <td style="padding: 8px 0; font-family: var(--font-mono); color: #93c5fd; text-align: right;">${escapeHtml(data.base_url || 'https://silvex-ai.com/api/public/reseller')}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 0; color: var(--text-muted);">x-api-key Terpasang</td>
-              <td style="padding: 8px 0; font-family: var(--font-mono); color: #cbd5e1; text-align: right;"><code>${escapeHtml(data.api_key_masked || '(kosong)')}</code></td>
-            </tr>
-          </table>
-
-          <div style="margin-top: 14px; background: rgba(255,255,255,0.03); border-radius: 8px; padding: 10px; font-size: 0.78rem; color: #94a3b8;">
-            💡 <strong>Panduan Solusi:</strong><br>
-            1. Periksa file <code>.env</code> di VPS, pastikan <code>SILVEX_API_KEY</code> sudah terisi key reseller Silvex.<br>
-            2. Jika baru mengisi atau mengubah <code>.env</code>, jalankan <code>sudo systemctl restart storeku</code> di VPS agar aplikasi memuat key baru.
-          </div>
-
-          ${data.raw_response ? `
-            <div style="margin-top: 14px;">
-              <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">Respon Upstream:</div>
-              <pre style="background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.08); padding: 8px; border-radius: 6px; font-size: 0.75rem; color: #f87171; overflow-x: auto; max-height: 120px;">${escapeHtml(data.raw_response)}</pre>
-            </div>
-          ` : ''}
-        `;
-      }
-    }
-  } catch (err) {
-    if (modalBody) {
-      modalTitle.textContent = '❌ Terjadi Kesalahan Jaringan';
-      modalBody.innerHTML = `<div style="color: #f87171;">Tidak dapat mengirim request ke backend: ${escapeHtml(err.message)}</div>`;
-    }
-  }
-}
-
-// -------------------------------------------------------------
-// 6. ADMIN LAST LOGIN MONITORING ENGINE
-// -------------------------------------------------------------
-let adminLoginHistory = [];
-
-async function loadLastLoginInfo() {
-  try {
-    const res = await adminFetch('/api/admin/last-login');
-    if (!res) return;
-    const json = await res.json();
-    if (json.success && json.data) {
-      const cur = json.data.last_login || json.data.current_login;
-      adminLoginHistory = json.data.history || [];
-
-      const timeEl = document.getElementById('topbarLastLoginTime');
-      const locEl = document.getElementById('topbarLastLoginLoc');
-
-      if (cur) {
-        if (timeEl) timeEl.textContent = formatLoginTime(cur.login_at);
-        if (locEl) {
-          const locText = cur.location || cur.ip_address || 'Online';
-          locEl.textContent = `${locText} (${cur.ip_address || 'Aktif'})`;
-          locEl.title = `IP: ${cur.ip_address} • Lokasi: ${cur.location || 'Indonesia'} • Perangkat: ${cur.device_info || '-'}`;
-        }
-      } else {
-        if (timeEl) timeEl.textContent = 'Sesi Aktif';
-        if (locEl) locEl.textContent = 'Online';
-      }
-    }
-  } catch (err) {
-    console.warn('Failed to load last login info:', err);
-    const timeEl = document.getElementById('topbarLastLoginTime');
-    const locEl = document.getElementById('topbarLastLoginLoc');
-    if (timeEl && (timeEl.textContent === '-' || timeEl.textContent === 'Memuat...')) timeEl.textContent = 'Sesi Aktif';
-    if (locEl && (locEl.textContent === '-' || locEl.textContent === 'Memuat...')) locEl.textContent = 'Online';
-  }
-}
-
-function formatLoginTime(isoStr) {
-  if (!isoStr) return 'Baru Saja';
-  try {
-    const d = new Date(isoStr);
-    if (isNaN(d.getTime()) || d.getFullYear() < 2020) return 'Baru Saja';
-    return d.toLocaleString('id-ID', {
-      timeZone: 'Asia/Jakarta',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    }) + ' WIB';
-  } catch (e) {
-    return 'Baru Saja';
-  }
-}
-
-async function openLoginHistoryModal() {
-  const modal = document.getElementById('loginHistoryModal');
-  const tbody = document.getElementById('loginHistoryTableBody');
-  if (!modal) return;
-
-  if (tbody && adminLoginHistory.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 24px; color: var(--text-muted);">Memuat riwayat login...</td></tr>`;
-  }
-
-  modal.classList.add('open');
-
-  try {
-    await loadLastLoginInfo();
-  } catch (e) {}
-
-  if (tbody) {
-    if (adminLoginHistory.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 24px; color: var(--text-muted);">Sesi login aktif saat ini sedang berjalan. Riwayat bertambah setiap kali login.</td></tr>`;
-    } else {
-      tbody.innerHTML = adminLoginHistory.map(item => `
-        <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
-          <td style="padding: 10px 8px; font-family: var(--font-mono); color: #fff; font-weight: 600; white-space: nowrap;">
-            ${formatLoginTime(item.login_at)}
-          </td>
-          <td style="padding: 10px 8px; font-family: var(--font-mono); color: #fbbf24;">
-            ${escapeHtml(item.ip_address || '-')}
-          </td>
-          <td style="padding: 10px 8px; color: #93c5fd;">
-            ${escapeHtml(item.location || 'Indonesia')}
-          </td>
-          <td style="padding: 10px 8px; color: #cbd5e1; font-size: 0.78rem;">
-            ${escapeHtml(item.device_info || item.user_agent || 'Browser Web')}
-          </td>
-          <td style="padding: 10px 8px; color: #a855f7; font-weight: 600;">
-            ${escapeHtml(item.username || 'admin')}
-          </td>
-        </tr>
-      `).join('');
-    }
-  }
-}
-
-// -------------------------------------------------------------
-// 7. SECURITY AUDIT & THREAT MONITORING ENGINE
-// -------------------------------------------------------------
-let allSecurityLogs = [];
-let currentSecFilter = 'ALL';
-let secCurrentPage = 1;
-let secCurrentLimit = 50;
-let secCurrentOrder = 'desc';
-let secTotalCount = 0;
-
-async function loadSecurityStats() {
-  try {
-    const res = await adminFetch('/api/admin/security/stats');
-    if (!res) return;
-    const json = await res.json();
-    if (json.success && json.data) {
-      const s = json.data;
-      const elSuccess = document.getElementById('secStatSuccess');
-      if (elSuccess) elSuccess.textContent = s.total_success || 0;
-
-      const elFailed = document.getElementById('secStatFailed');
-      if (elFailed) elFailed.textContent = s.total_failed || 0;
-
-      const elAll = document.getElementById('countAllLogs');
-      if (elAll) elAll.textContent = (s.total_success || 0) + (s.total_failed || 0);
-
-      const elSucc = document.getElementById('countSuccessLogs');
-      if (elSucc) elSucc.textContent = s.total_success || 0;
-
-      const elFail = document.getElementById('countFailedLogs');
-      if (elFail) elFail.textContent = s.total_failed || 0;
-
-      const elLastFailedIP = document.getElementById('secStatLastFailedIP');
-      const elLastFailedMeta = document.getElementById('secStatLastFailedMeta');
-      if (elLastFailedIP) {
-        if (s.last_failed_ip) {
-          elLastFailedIP.textContent = s.last_failed_ip;
-          if (elLastFailedMeta) {
-            elLastFailedMeta.innerHTML = `User: <strong>'${escapeHtml(s.last_failed_user || 'admin')}'</strong> • ${formatLoginTime(s.last_failed_at)}`;
-          }
+    try {
+      const res = await adminFetch(endpoint);
+      if (!res) return;
+      const json = await res.json();
+      renderConnectionModal(title, json);
+      const d = json.data || {};
+      if (json.success && d.balance !== undefined) {
+        if (isSilvex) {
+          const silTop = document.getElementById('statSilvexBalanceTop');
+          const silBal = document.getElementById('statSilvexBalance');
+          const silCard = document.getElementById('cntSilvexBalance');
+          const silSetting = document.getElementById('settingsSilvexStatus');
+          if (silTop) silTop.textContent = formatUSD(d.balance);
+          if (silBal) silBal.textContent = formatUSD(d.balance);
+          if (silCard) silCard.textContent = formatUSD(d.balance);
+          if (silSetting) silSetting.textContent = `● Terhubung (${formatUSD(d.balance)})`;
         } else {
-          elLastFailedIP.textContent = 'Aman (0)';
-          if (elLastFailedMeta) elLastFailedMeta.textContent = 'Tidak ada upaya gagal terdeteksi';
+          const dcTop = document.getElementById('statDcBalanceTop');
+          const dcBal = document.getElementById('statDcBalance');
+          const dcSetting = document.getElementById('settingsDcStatus');
+          if (dcTop) dcTop.textContent = formatUSD(d.balance);
+          if (dcBal) dcBal.textContent = formatUSD(d.balance);
+          if (dcSetting) dcSetting.textContent = `● Terhubung (${formatUSD(d.balance)})`;
+        }
+      }
+    } catch (err) {
+      if (modal && bodyEl) {
+        bodyEl.innerHTML = `<div style="color:#f87171;">Gagal mengecek koneksi: ${escapeHtml(err.message)}</div>`;
+      } else {
+        showToast('Gagal mengecek koneksi: ' + err.message, 'error');
+      }
+    }
+  }
+
+  function setupAppShellNavigation() {
+    const sidebar = document.getElementById('adminSidebar');
+    const overlay = document.getElementById('adminDrawerOverlay');
+    const hamburger = document.getElementById('adminHamburgerBtn');
+    const bottomMenuBtn = document.getElementById('btnBottomNavMenu');
+
+    function toggleDrawer(forceState) {
+      if (!sidebar || !overlay) return;
+      const willOpen = typeof forceState === 'boolean' ? forceState : !sidebar.classList.contains('open');
+      sidebar.classList.toggle('open', willOpen);
+      overlay.classList.toggle('active', willOpen);
+      document.body.style.overflow = willOpen ? 'hidden' : '';
+    }
+
+    if (hamburger) hamburger.addEventListener('click', () => toggleDrawer());
+    if (bottomMenuBtn) bottomMenuBtn.addEventListener('click', () => toggleDrawer());
+    if (overlay) overlay.addEventListener('click', () => toggleDrawer(false));
+
+    // Highlight mobile bottom nav accurately
+    const path = window.location.pathname.replace(/\/+$/, '') || '/admin';
+    document.querySelectorAll('.admin-bottom-nav .bottom-nav-item[href]').forEach((item) => {
+      const href = (item.getAttribute('href') || '').replace(/\/+$/, '');
+      const isCatalog =
+        href === '/admin/products' &&
+        ['/admin/products', '/admin/silvex-products', '/admin/custom-products', '/admin/reviews', '/admin/translations'].includes(path);
+      const isMatch = href === path || isCatalog;
+      item.classList.toggle('active', isMatch);
+    });
+
+    // Logout buttons
+    ['btnLogout', 'btnLogoutSidebar'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn) {
+        btn.addEventListener('click', () => {
+          redirectToLogin();
+        });
+      }
+    });
+
+    // Global refresh button
+    const refreshBtn = document.getElementById('btnRefreshStats');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        try {
+          await loadStats({ force: true });
+          if (typeof activePageRefresh === 'function') {
+            await activePageRefresh();
+          }
+          window.dispatchEvent(new CustomEvent('admin:refresh'));
+          showToast('Data panel berhasil diperbarui', 'info');
+        } finally {
+          refreshBtn.disabled = false;
+        }
+      });
+    }
+
+    // Connection checks & modal close buttons
+    ['btnCheckDcTop', 'btnCheckDcCard', 'btnCheckDcSettings'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.addEventListener('click', () => runProviderConnectionCheck('DIGITALCORE'));
+    });
+
+    ['btnCheckSilvexTop', 'btnCheckSilvexCard', 'btnCheckSilvexPage', 'btnCheckSilvexSettings'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.addEventListener('click', () => runProviderConnectionCheck('SILVEX'));
+    });
+
+    ['closeDcModalBtn', 'closeDcModalBtn2'].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.addEventListener('click', () => closeModal(document.getElementById('dcCheckModal')));
+    });
+
+    loadLastLoginTopbar();
+    loadStats({ force: false });
+  }
+
+  // =========================================================================
+  // 4. SHARED UPSTREAM PRODUCT CONTROLLER (DIGITALCORE & SILVEX AI)
+  // =========================================================================
+
+  function makeSvgMonogram(bg, fg, text) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="${bg}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="${fg}" font-family="system-ui,sans-serif" font-weight="800" font-size="14">${text}</text></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+
+  const SILVEX_LOGO_PRESETS = [
+    { label: 'Digimest Petak', url: '/logo/digimest_petak.png' },
+    { label: 'Digimest Icon', url: '/logo/digimest_icon.png' },
+    { label: 'OpenAI / ChatGPT', url: makeSvgMonogram('#10a37f', '#ffffff', 'AI') },
+    { label: 'Claude AI', url: makeSvgMonogram('#d97757', '#ffffff', 'CL') },
+    { label: 'Gemini AI', url: makeSvgMonogram('#4f46e5', '#ffffff', 'GM') },
+    { label: 'Cursor IDE', url: makeSvgMonogram('#0f172a', '#38bdf8', 'CR') },
+    { label: 'Perplexity', url: makeSvgMonogram('#0d9488', '#ffffff', 'PX') },
+    { label: 'Midjourney', url: makeSvgMonogram('#1e293b', '#f8fafc', 'MJ') },
+    { label: 'Copilot', url: makeSvgMonogram('#2563eb', '#ffffff', 'CP') },
+    { label: 'DeepSeek', url: makeSvgMonogram('#3b82f6', '#ffffff', 'DS') },
+    { label: 'ElevenLabs', url: makeSvgMonogram('#18181b', '#facc15', '11') },
+    { label: 'Grok xAI', url: makeSvgMonogram('#09090b', '#e4e4e7', 'GK') },
+  ];
+
+  function initUpstreamCatalogController(cfg) {
+    const tbody = document.getElementById(cfg.tbodyId);
+    if (!tbody) return false;
+
+    const searchInput = document.getElementById(cfg.searchId);
+    const sortSelect = document.getElementById(cfg.sortId);
+    const paginationEl = document.getElementById(cfg.paginationId);
+    const filterButtons = Array.from(document.querySelectorAll(`[${cfg.filterAttr}]`));
+    const modal = document.getElementById(cfg.modalId);
+
+    const state = {
+      all: [],
+      filtered: [],
+      filter: 'ALL',
+      sort: 'name-asc',
+      page: 1,
+      perPage: 25,
+      editingSlug: null,
+      presetsRendered: false,
+    };
+
+    function isCustomStockActive(p) {
+      if (!cfg.smartSilvexStock) {
+        return p.custom_stock !== undefined && p.custom_stock !== null && Number(p.custom_stock) >= 0;
+      }
+      const backendSupportsMinusOne = state.all.some((x) => Number(x.custom_stock) === -1);
+      if (backendSupportsMinusOne) {
+        return p.custom_stock !== undefined && p.custom_stock !== null && Number(p.custom_stock) >= 0;
+      }
+      return Boolean(p.is_customized && Number(p.custom_stock) >= 0 && Number(p.custom_stock) !== Number(p.original_stock));
+    }
+
+    function updateCounters() {
+      const total = state.all.length;
+      const activeCount = state.all.filter((p) => p.is_active).length;
+      const hiddenCount = state.all.filter((p) => !p.is_active).length;
+      const customCount = state.all.filter((p) => p.is_customized).length;
+
+      if (cfg.badgeTotalId) {
+        const b = document.getElementById(cfg.badgeTotalId);
+        if (b) b.textContent = `${total} Produk`;
+      }
+      const elTotal = document.getElementById(cfg.cntTotalId);
+      const elActive = document.getElementById(cfg.cntActiveId);
+      const elHidden = document.getElementById(cfg.cntHiddenId);
+      const elCustom = cfg.cntCustomId ? document.getElementById(cfg.cntCustomId) : null;
+      if (elTotal) elTotal.textContent = String(total);
+      if (elActive) elActive.textContent = String(activeCount);
+      if (elHidden) elHidden.textContent = String(hiddenCount);
+      if (elCustom) elCustom.textContent = String(customCount);
+    }
+
+    function applyFilterAndRender({ resetPage = false, focusKey = null, savedScrollY = null } = {}) {
+      const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      let list = state.all.filter((p) => {
+        if (state.filter === 'ACTIVE' && !p.is_active) return false;
+        if (state.filter === 'HIDDEN' && p.is_active) return false;
+        if (state.filter === 'CUSTOM' && !p.is_customized) return false;
+        if (state.filter === 'FORCED' && !p.is_force_out_of_stock) return false;
+        if (!q) return true;
+        return (
+          String(p.name || '').toLowerCase().includes(q) ||
+          String(p.original_name || '').toLowerCase().includes(q) ||
+          String(p.slug || '').toLowerCase().includes(q) ||
+          String(p.type || '').toLowerCase().includes(q)
+        );
+      });
+
+      list = sortItemsByMode(list, state.sort, {
+        getName: (p) => p.name || p.original_name || p.slug,
+        getKey: (p) => p.slug,
+        getPrice: (p) => Number(p.has_promo && p.promo_price_idr > 0 ? p.promo_price_idr : p.price_idr) || 0,
+        getStock: (p) => Number(p.stock) || 0,
+        isCustom: (p) => Boolean(p.is_customized),
+      });
+
+      state.filtered = list;
+      if (resetPage) state.page = 1;
+
+      if (focusKey) {
+        const idx = list.findIndex((p) => p.slug === focusKey);
+        if (idx >= 0) {
+          state.page = Math.floor(idx / state.perPage) + 1;
         }
       }
 
-      const elCurIP = document.getElementById('secStatCurrentIP');
-      const elCurMeta = document.getElementById('secStatCurrentMeta');
-      if (elCurIP && s.current_session) {
-        elCurIP.textContent = s.current_session.ip_address || '127.0.0.1';
-        if (elCurMeta) {
-          elCurMeta.textContent = `${s.current_session.location || 'Indonesia'} • ${s.current_session.device_info || '-'}`;
+      renderTable();
+      if (focusKey || typeof savedScrollY === 'number') {
+        restoreScrollAndFocusRow(tbody, focusKey, savedScrollY);
+      }
+    }
+
+    function renderTable() {
+      const pageInfo = paginateList(state.filtered, state.page, state.perPage);
+      state.page = pageInfo.page;
+
+      if (pageInfo.total === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" style="text-align:center;padding:2.5rem;color:var(--text-muted);">
+              Tidak ada produk yang cocok dengan filter saat ini.
+            </td>
+          </tr>
+        `;
+        renderPaginationBar(paginationEl, pageInfo, 0, () => {});
+        return;
+      }
+
+      tbody.innerHTML = pageInfo.slice
+        .map((p) => {
+          const logoUrl = escapeAttr(safeLogoUrl(p.custom_logo || p.logo));
+          const displayName = escapeHtml(p.name || p.original_name || p.slug);
+          const origName = p.original_name && p.name !== p.original_name ? `Asli: ${escapeHtml(p.original_name)} · ` : '';
+          const customTag = p.is_customized ? '<span class="badge-custom-tag">Kustom</span>' : '';
+          const surgeTag = p.is_auto_suspended
+            ? `<span class="status-pill failed">Suspend (+${Math.round(p.surge_percent || 0)}%)</span>`
+            : '';
+
+          const envPrice = p.env_price_idr || p.calculated_price_idr || 0;
+          const activePrice = p.custom_price_idr > 0 ? p.custom_price_idr : envPrice;
+          const promoHtml =
+            p.promo_price_idr > 0
+              ? `<div class="money-cell" style="color:#fbbf24;">${formatIDR(p.promo_price_idr)}</div>
+                 <div style="font-size:0.72rem;color:#fca5a5;">${p.discount_percent ? `Hemat ${p.discount_percent}%` : 'Harga Promo'}</div>`
+              : '<span style="font-size:0.78rem;color:var(--text-muted);">—</span>';
+
+          const customStockBadge = isCustomStockActive(p) ? '<span class="badge-custom-tag">Kustom</span>' : '';
+          const stockNum = Number(p.stock) || 0;
+          const stockPill = p.is_force_out_of_stock
+            ? '<span class="status-pill warning">Habis (Paksa)</span>'
+            : stockNum > 0
+            ? `<span class="status-pill paid">Stok ${stockNum}</span>`
+            : '<span class="status-pill failed">Habis (0)</span>';
+          const visibilityPill = p.is_active
+            ? '<span class="status-pill paid">● Tampil</span>'
+            : '<span class="status-pill muted">○ Tersembunyi</span>';
+
+          return `
+            <tr data-row-key="${escapeAttr(p.slug)}">
+              <td>
+                <div style="display:flex;align-items:center;gap:10px;min-width:190px;">
+                  <img src="${logoUrl}" alt="" class="prod-thumb ${cfg.containLogo ? 'prod-thumb-contain' : ''}" onerror="this.onerror=null;this.src='${ADMIN_FALLBACK_LOGO}';">
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;color:#fff;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span>${displayName}</span>
+                      ${customTag}${surgeTag}
+                    </div>
+                    <div style="font-size:0.73rem;color:var(--text-muted);margin-top:2px;">
+                      ${origName}<span class="mono-code">${escapeHtml(p.slug)}</span> · ${escapeHtml(p.type || '-')}
+                    </div>
+                  </div>
+                </div>
+              </td>
+              <td>
+                <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${stockPill}${customStockBadge}</div>
+                <div style="font-size:0.73rem;color:var(--text-muted);margin-top:3px;">${escapeHtml(p.region || '-')}</div>
+              </td>
+              <td>
+                <div class="mono-code" style="font-weight:700;color:#fbbf24;">${formatUSD(p.original_price_usd)}</div>
+                <div style="font-size:0.73rem;color:#38bdf8;">Modal: ${formatIDR(p.modal_idr)}</div>
+                <div style="font-size:0.72rem;color:var(--text-muted);">Formula: ${formatIDR(envPrice)}</div>
+              </td>
+              <td>
+                <div class="money-cell" style="color:${p.custom_price_idr > 0 ? '#93c5fd' : '#e2e8f0'};">${formatIDR(activePrice)}</div>
+                <div style="font-size:0.72rem;color:var(--text-muted);">${p.custom_price_idr > 0 ? 'Harga Kustom' : 'Formula Env'}</div>
+              </td>
+              <td>${promoHtml}</td>
+              <td>${visibilityPill}</td>
+              <td style="text-align:right;">
+                <button type="button" class="btn-table-action" data-edit-slug="${escapeAttr(p.slug)}">✏️ Edit</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      renderPaginationBar(
+        paginationEl,
+        pageInfo,
+        state.filtered.length,
+        ({ page, perPage }) => {
+          state.page = page;
+          state.perPage = perPage;
+          renderTable();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      );
+    }
+
+    function ensureSilvexPresetsRendered() {
+      if (!cfg.enableLogoPicker || state.presetsRendered) return;
+      const container = document.getElementById(cfg.ids.logoPresetContainer);
+      if (!container) return;
+      state.presetsRendered = true;
+      container.innerHTML = SILVEX_LOGO_PRESETS.map(
+        (preset) => `
+          <button type="button" class="btn-action-mini" data-logo-preset="${escapeAttr(preset.url)}" style="gap:6px;">
+            <img src="${escapeAttr(preset.url)}" alt="" style="width:16px;height:16px;border-radius:4px;object-fit:contain;" loading="lazy" onerror="this.style.display='none'">
+            <span>${escapeHtml(preset.label)}</span>
+          </button>
+        `
+      ).join('');
+    }
+
+    function openEdit(slug) {
+      const p = state.all.find((x) => x.slug === slug);
+      if (!p || !modal) return;
+      state.editingSlug = slug;
+
+      const ids = cfg.ids;
+      const logoImg = document.getElementById(ids.logoPreview);
+      if (logoImg) {
+        logoImg.src = safeLogoUrl(p.custom_logo || p.logo);
+        logoImg.onerror = function () {
+          this.onerror = null;
+          this.src = ADMIN_FALLBACK_LOGO;
+        };
+      }
+
+      document.getElementById(ids.origName).textContent = p.original_name || p.name || p.slug;
+      document.getElementById(ids.slug).textContent = p.slug;
+      document.getElementById(ids.usd).textContent = formatUSD(p.original_price_usd);
+      document.getElementById(ids.modalIdr).textContent = formatIDR(p.modal_idr);
+      document.getElementById(ids.envPrice).textContent = formatIDR(p.env_price_idr || p.calculated_price_idr || 0);
+
+      document.getElementById(ids.isActive).checked = Boolean(p.is_active);
+      document.getElementById(ids.isForceOut).checked = Boolean(p.is_force_out_of_stock);
+      document.getElementById(ids.customName).value = p.custom_name || '';
+      document.getElementById(ids.customType).value = p.custom_type || '';
+      document.getElementById(ids.defaultTypeNotice).textContent = p.original_type || '-';
+      document.getElementById(ids.customRegion).value = p.custom_region || '';
+      document.getElementById(ids.defaultRegionNotice).textContent = p.original_region || '-';
+      document.getElementById(ids.customWarranty).value = p.custom_warranty || '';
+      document.getElementById(ids.defaultWarrantyNotice).textContent = p.original_warranty || '-';
+
+      const stockInput = document.getElementById(ids.customStock);
+      stockInput.value = isCustomStockActive(p) ? String(p.custom_stock) : '';
+      document.getElementById(ids.defaultStockNotice).textContent = String(p.original_stock ?? 0);
+
+      // Keep custom price & terms empty unless explicitly customized
+      document.getElementById(ids.customPrice).value = Number(p.custom_price_idr) > 0 ? String(p.custom_price_idr) : '';
+      document.getElementById(ids.minPriceNotice).textContent = formatIDR(p.modal_idr || 0);
+      document.getElementById(ids.promoPrice).value = Number(p.promo_price_idr) > 0 ? String(p.promo_price_idr) : '';
+      document.getElementById(ids.minPromoNotice).textContent = formatIDR(p.modal_idr || 0);
+      document.getElementById(ids.customDesc).value = p.custom_description || '';
+      document.getElementById(ids.customTerms).value = p.custom_terms || '';
+
+      if (cfg.enableLogoPicker) {
+        ensureSilvexPresetsRendered();
+        const logoInput = document.getElementById(ids.customLogoInput);
+        if (logoInput) logoInput.value = p.custom_logo || '';
+      }
+
+      const resetBtn = document.getElementById(ids.resetBtn);
+      resetArmState(resetBtn);
+      openModal(modal);
+    }
+
+    async function saveProduct() {
+      if (!state.editingSlug) return;
+      const slug = state.editingSlug;
+      const existing = state.all.find((x) => x.slug === slug);
+      const ids = cfg.ids;
+
+      const stockRaw = document.getElementById(ids.customStock).value.trim();
+      const customStock = stockRaw === '' ? -1 : Math.max(-1, parseInt(stockRaw, 10) || 0);
+      const customPrice = Math.max(0, parseInt(document.getElementById(ids.customPrice).value, 10) || 0);
+      const promoPrice = Math.max(0, parseInt(document.getElementById(ids.promoPrice).value, 10) || 0);
+
+      if (existing && existing.modal_idr > 0) {
+        if (customPrice > 0 && customPrice < existing.modal_idr) {
+          showToast(`Harga acuan (${formatIDR(customPrice)}) tidak boleh di bawah modal (${formatIDR(existing.modal_idr)})`, 'warning');
+          return;
+        }
+        if (promoPrice > 0 && promoPrice < existing.modal_idr) {
+          showToast(`Harga promo (${formatIDR(promoPrice)}) tidak boleh di bawah modal (${formatIDR(existing.modal_idr)})`, 'warning');
+          return;
+        }
+      }
+
+      const payload = {
+        is_active: document.getElementById(ids.isActive).checked,
+        is_force_out_of_stock: document.getElementById(ids.isForceOut).checked,
+        custom_name: document.getElementById(ids.customName).value.trim(),
+        custom_type: document.getElementById(ids.customType).value.trim(),
+        custom_region: document.getElementById(ids.customRegion).value.trim(),
+        custom_warranty: document.getElementById(ids.customWarranty).value.trim(),
+        custom_stock: customStock,
+        custom_price_idr: customPrice,
+        promo_price_idr: promoPrice,
+        custom_description: document.getElementById(ids.customDesc).value.trim(),
+        custom_terms: document.getElementById(ids.customTerms).value.trim(),
+      };
+
+      if (cfg.enableLogoPicker) {
+        const logoInput = document.getElementById(ids.customLogoInput);
+        payload.custom_logo = logoInput ? logoInput.value.trim() : '';
+      }
+
+      const saveBtn = document.getElementById(ids.saveBtn);
+      const origText = saveBtn ? saveBtn.textContent : '';
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Menyimpan...';
+      }
+
+      const savedScrollY = window.scrollY;
+      try {
+        const res = await adminFetch(`/api/admin/products/${encodeURIComponent(slug)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menyimpan kustomisasi produk', 'error');
+          return;
+        }
+        closeModal(modal);
+        showToast('Kustomisasi produk berhasil disimpan', 'success');
+        await loadProducts({ silent: true, focusKey: slug, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = origText;
         }
       }
     }
-  } catch (err) {
-    console.warn('Failed to load security stats:', err);
-  }
-}
 
-async function loadSecurityLogs() {
-  const tbody = document.getElementById('secLogsTableBody');
-  if (!tbody) return;
+    async function resetProduct() {
+      if (!state.editingSlug) return;
+      const resetBtn = document.getElementById(cfg.ids.resetBtn);
+      if (!armConfirm(resetBtn, '⚠️ Klik Sekali Lagi untuk Reset')) return;
 
-  try {
-    const search = (document.getElementById('secSearchInput')?.value || '').trim();
-    const offset = (secCurrentPage - 1) * secCurrentLimit;
-    let url = `/api/admin/security/logs?status=${encodeURIComponent(currentSecFilter)}&limit=${secCurrentLimit}&offset=${offset}&order=${secCurrentOrder}`;
-    if (search) url += `&search=${encodeURIComponent(search)}`;
-
-    const res = await adminFetch(url);
-    if (!res) return;
-    const json = await res.json();
-    if (json.success && json.data) {
-      allSecurityLogs = json.data.logs || [];
-      secTotalCount = json.data.total !== undefined ? json.data.total : allSecurityLogs.length;
-      renderSecurityTable();
-      renderSecurityPagination();
-    }
-  } catch (err) {
-    if (tbody) tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #f87171; padding: 2rem;">Gagal memuat log: ${escapeHtml(err.message)}</td></tr>`;
-  }
-}
-
-function renderSecurityPagination() {
-  const infoEl = document.getElementById('secPaginationInfo');
-  const prevBtn = document.getElementById('btnSecPrev');
-  const nextBtn = document.getElementById('btnSecNext');
-  const pageIndicator = document.getElementById('secPageIndicator');
-
-  const totalPages = Math.max(1, Math.ceil(secTotalCount / secCurrentLimit));
-  if (secCurrentPage > totalPages) {
-    secCurrentPage = totalPages;
-  }
-
-  const start = secTotalCount === 0 ? 0 : (secCurrentPage - 1) * secCurrentLimit + 1;
-  const end = Math.min(secCurrentPage * secCurrentLimit, secTotalCount);
-
-  if (infoEl) {
-    infoEl.textContent = `Menampilkan ${start} - ${end} dari ${secTotalCount} log`;
-  }
-
-  if (pageIndicator) {
-    pageIndicator.textContent = `Halaman ${secCurrentPage} / ${totalPages}`;
-  }
-
-  if (prevBtn) {
-    prevBtn.disabled = secCurrentPage <= 1;
-    prevBtn.style.opacity = secCurrentPage <= 1 ? '0.4' : '1';
-    prevBtn.style.cursor = secCurrentPage <= 1 ? 'not-allowed' : 'pointer';
-  }
-
-  if (nextBtn) {
-    nextBtn.disabled = secCurrentPage >= totalPages;
-    nextBtn.style.opacity = secCurrentPage >= totalPages ? '0.4' : '1';
-    nextBtn.style.cursor = secCurrentPage >= totalPages ? 'not-allowed' : 'pointer';
-  }
-}
-
-function renderSecurityTable() {
-  const tbody = document.getElementById('secLogsTableBody');
-  if (!tbody) return;
-
-  if (allSecurityLogs.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="7" style="text-align: center; padding: 3rem; color: var(--text-muted);">
-          Tidak ada riwayat login yang cocok dengan filter pencarian.
-        </td>
-      </tr>
-    `;
-    return;
-  }
-
-  tbody.innerHTML = allSecurityLogs.map(l => {
-    const isSuccess = l.status === 'SUCCESS';
-    const statusPill = isSuccess
-      ? `<span class="badge-sec-success">● BERHASIL</span>`
-      : `<span class="badge-sec-failed">✕ GAGAL</span>`;
-
-    const ipClass = isSuccess ? 'ip-success-badge' : 'ip-failed-badge';
-    const reasonText = l.failure_reason || (isSuccess ? 'Login berhasil' : 'Ditolak');
-
-    let reasonHtml = `<span style="font-size: 0.8rem; color: ${isSuccess ? '#34d399' : '#f87171'}; font-weight: 500;">${escapeHtml(reasonText)}</span>`;
-
-    // Highlight raw password attempted if present in failure_reason
-    if (!isSuccess && reasonText.includes(' • Password dicoba: ')) {
-      const parts = reasonText.split(' • Password dicoba: ');
-      const mainReason = parts[0];
-      const rawPassword = parts.slice(1).join(' • Password dicoba: ');
-      let cleanPass = rawPassword;
-      if (cleanPass.startsWith("'") && cleanPass.endsWith("'") && cleanPass.length >= 2) {
-        cleanPass = cleanPass.substring(1, cleanPass.length - 1);
+      const slug = state.editingSlug;
+      const savedScrollY = window.scrollY;
+      resetBtn.disabled = true;
+      resetBtn.textContent = 'Mereset...';
+      try {
+        const res = await adminFetch(`/api/admin/products/${encodeURIComponent(slug)}/reset`, {
+          method: 'POST',
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal mereset kustomisasi produk', 'error');
+          return;
+        }
+        closeModal(modal);
+        showToast('Produk dikembalikan ke konfigurasi bawaan API', 'success');
+        await loadProducts({ silent: true, focusKey: slug, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        resetBtn.disabled = false;
+        resetBtn.textContent = '↺ Reset ke Bawaan';
       }
-      reasonHtml = `
-        <div style="font-size: 0.8rem; color: #f87171; font-weight: 500; margin-bottom: 4px;">${escapeHtml(mainReason)}</div>
-        <div style="display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-mono); font-size: 0.76rem; color: #fbbf24; background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.25); padding: 2px 6px; border-radius: 4px; word-break: break-all;">
-          <span style="opacity: 0.85;">🔑 Password dicoba:</span>
-          <strong style="color: #fff; font-weight: 700;">${escapeHtml(cleanPass)}</strong>
+    }
+
+    async function loadProducts({ silent = false, focusKey = null, savedScrollY = null } = {}) {
+      if (!silent) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Memuat katalog produk...</td></tr>';
+      }
+      try {
+        const res = await adminFetch(cfg.apiEndpoint);
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          if (!silent) {
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:2.5rem;color:#f87171;">${escapeHtml(json.error || 'Gagal memuat katalog')}</td></tr>`;
+          }
+          return;
+        }
+        state.all = Array.isArray(json.data) ? json.data : [];
+        updateCounters();
+        applyFilterAndRender({ resetPage: !silent && !focusKey, focusKey, savedScrollY });
+      } catch (err) {
+        if (!silent) {
+          tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:2.5rem;color:#f87171;">Error koneksi: ${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+    }
+
+    // Event wiring
+    tbody.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-edit-slug]');
+      if (btn) openEdit(btn.dataset.editSlug);
+    });
+
+    if (searchInput) {
+      searchInput.addEventListener('input', () => applyFilterAndRender({ resetPage: true }));
+    }
+    if (sortSelect) {
+      sortSelect.addEventListener('change', () => {
+        state.sort = sortSelect.value || 'name-asc';
+        applyFilterAndRender({ resetPage: true });
+      });
+    }
+    filterButtons.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const current = e.currentTarget;
+        const val = current.getAttribute(cfg.filterAttr) || 'ALL';
+        state.filter = val;
+        filterButtons.forEach((b) => b.classList.toggle('active', b === current));
+        applyFilterAndRender({ resetPage: true });
+      });
+    });
+
+    const closeBtn = document.getElementById(cfg.ids.closeBtn);
+    const cancelBtn = document.getElementById(cfg.ids.cancelBtn);
+    const saveBtn = document.getElementById(cfg.ids.saveBtn);
+    const resetBtn = document.getElementById(cfg.ids.resetBtn);
+
+    if (closeBtn) closeBtn.addEventListener('click', () => closeModal(modal));
+    if (cancelBtn) cancelBtn.addEventListener('click', () => closeModal(modal));
+    if (saveBtn) saveBtn.addEventListener('click', saveProduct);
+    if (resetBtn) resetBtn.addEventListener('click', resetProduct);
+
+    if (cfg.enableLogoPicker) {
+      const presetWrap = document.getElementById(cfg.ids.logoPresetContainer);
+      const logoInput = document.getElementById(cfg.ids.customLogoInput);
+      const clearBtn = document.getElementById(cfg.ids.clearLogoBtn);
+      const preview = document.getElementById(cfg.ids.logoPreview);
+
+      if (presetWrap) {
+        presetWrap.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-logo-preset]');
+          if (!btn) return;
+          const url = btn.dataset.logoPreset || '';
+          if (logoInput) logoInput.value = url;
+          if (preview) preview.src = safeLogoUrl(url);
+        });
+      }
+      if (logoInput) {
+        logoInput.addEventListener('input', () => {
+          const existing = state.all.find((x) => x.slug === state.editingSlug);
+          const fallback = existing ? safeLogoUrl(existing.logo) : ADMIN_FALLBACK_LOGO;
+          if (preview) preview.src = safeLogoUrl(logoInput.value.trim(), fallback);
+        });
+      }
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          const existing = state.all.find((x) => x.slug === state.editingSlug);
+          if (logoInput) logoInput.value = '';
+          if (preview) preview.src = existing ? safeLogoUrl(existing.logo) : ADMIN_FALLBACK_LOGO;
+        });
+      }
+    }
+
+    registerPageRefresh(() => loadProducts({ silent: true }));
+    loadProducts({ silent: false });
+    return true;
+  }
+
+  // =========================================================================
+  // 5. LOCAL PRODUCTS CONTROLLER (custom-products.html)
+  // =========================================================================
+
+  function initLocalProductsController() {
+    const tbody = document.getElementById('localProductsTableBody');
+    if (!tbody) return false;
+
+    const searchInput = document.getElementById('searchLocalProdInput');
+    const sortSelect = document.getElementById('sortLocalProdSelect');
+    const paginationEl = document.getElementById('localProductsPagination');
+    const filterButtons = Array.from(document.querySelectorAll('[data-lpfilter]'));
+    const lpModal = document.getElementById('localProductModal');
+    const qkModal = document.getElementById('quickKeysModal');
+
+    const state = {
+      all: [],
+      filtered: [],
+      filter: 'ALL',
+      sort: 'name-asc',
+      page: 1,
+      perPage: 25,
+      quickEditId: null,
+    };
+
+    function parseKeysText(raw) {
+      return String(raw || '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    }
+
+    function updateKeyCounters() {
+      const lpKeysEl = document.getElementById('lpStockKeys');
+      const lpCounter = document.getElementById('lpKeyCounter');
+      const lpStockEl = document.getElementById('lpStock');
+      const lpUnlimEl = document.getElementById('lpIsUnlimitedStock');
+      if (lpKeysEl && lpCounter) {
+        const count = parseKeysText(lpKeysEl.value).length;
+        lpCounter.textContent = `${count} serial key siap pakai`;
+        if (lpStockEl && lpUnlimEl && !lpUnlimEl.checked) {
+          lpStockEl.value = String(count);
+        }
+      }
+
+      const qkEl = document.getElementById('quickKeysTextarea');
+      const qkCounter = document.getElementById('quickKeysCounter');
+      if (qkEl && qkCounter) {
+        const count = parseKeysText(qkEl.value).length;
+        qkCounter.textContent = `${count} serial key siap pakai`;
+      }
+    }
+
+    function updateCounters() {
+      const total = state.all.length;
+      const active = state.all.filter((p) => p.is_active).length;
+      let totalKeys = 0;
+      let emptyCount = 0;
+      state.all.forEach((p) => {
+        const keysLen = Array.isArray(p.stock_keys) ? p.stock_keys.length : Number(p.stock) || 0;
+        totalKeys += keysLen;
+        if (!p.is_unlimited_stock && keysLen === 0) emptyCount += 1;
+      });
+
+      const elTotal = document.getElementById('cntTotalLocalProds');
+      const elActive = document.getElementById('cntActiveLocalProds');
+      const elKeys = document.getElementById('cntTotalStockKeys');
+      const elEmpty = document.getElementById('cntEmptyStockKeys');
+      if (elTotal) elTotal.textContent = String(total);
+      if (elActive) elActive.textContent = String(active);
+      if (elKeys) elKeys.textContent = String(totalKeys);
+      if (elEmpty) elEmpty.textContent = String(emptyCount);
+    }
+
+    function applyFilterAndRender({ resetPage = false, focusKey = null, savedScrollY = null } = {}) {
+      const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      let list = state.all.filter((p) => {
+        const keysLen = Array.isArray(p.stock_keys) ? p.stock_keys.length : Number(p.stock) || 0;
+        const available = p.is_unlimited_stock || keysLen > 0;
+        if (state.filter === 'ACTIVE' && !p.is_active) return false;
+        if (state.filter === 'READY' && (!p.is_active || !available || p.is_force_out_of_stock)) return false;
+        if (state.filter === 'EMPTY' && available) return false;
+        if (state.filter === 'PROMO' && !p.has_promo) return false;
+        if (!q) return true;
+        return (
+          String(p.name || '').toLowerCase().includes(q) ||
+          String(p.slug || '').toLowerCase().includes(q) ||
+          String(p.type || '').toLowerCase().includes(q)
+        );
+      });
+
+      list = sortItemsByMode(list, state.sort, {
+        getName: (p) => p.name || p.slug,
+        getKey: (p) => String(p.id),
+        getPrice: (p) => Number(p.has_promo && p.promo_price_idr > 0 ? p.promo_price_idr : p.price_idr) || 0,
+        getStock: (p) => (p.is_unlimited_stock ? 999999 : Array.isArray(p.stock_keys) ? p.stock_keys.length : Number(p.stock) || 0),
+      });
+
+      state.filtered = list;
+      if (resetPage) state.page = 1;
+
+      if (focusKey) {
+        const idx = list.findIndex((p) => `local-${p.id}` === focusKey);
+        if (idx >= 0) {
+          state.page = Math.floor(idx / state.perPage) + 1;
+        }
+      }
+
+      renderTable();
+      if (focusKey || typeof savedScrollY === 'number') {
+        restoreScrollAndFocusRow(tbody, focusKey, savedScrollY);
+      }
+    }
+
+    function renderTable() {
+      const pageInfo = paginateList(state.filtered, state.page, state.perPage);
+      state.page = pageInfo.page;
+
+      if (pageInfo.total === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Belum ada produk lokal yang cocok dengan filter.</td></tr>';
+        renderPaginationBar(paginationEl, pageInfo, 0, () => {});
+        return;
+      }
+
+      tbody.innerHTML = pageInfo.slice
+        .map((p) => {
+          const keysLen = Array.isArray(p.stock_keys) ? p.stock_keys.length : Number(p.stock) || 0;
+          const logoUrl = escapeAttr(safeLogoUrl(p.logo));
+          const priceHtml =
+            p.has_promo && p.promo_price_idr > 0
+              ? `<div class="money-cell" style="color:#fbbf24;">${formatIDR(p.promo_price_idr)}</div>
+                 <div style="font-size:0.74rem;color:var(--text-muted);text-decoration:line-through;">${formatIDR(p.price_idr)}</div>`
+              : `<div class="money-cell">${formatIDR(p.price_idr)}</div>
+                 <div style="font-size:0.72rem;color:var(--text-muted);">Harga Normal</div>`;
+
+          const stockBadge = p.is_force_out_of_stock
+            ? '<span class="status-pill warning">Habis (Paksa)</span>'
+            : p.is_unlimited_stock
+            ? '<span class="status-pill paid">∞ Unlimited</span>'
+            : keysLen > 0
+            ? `<span class="status-pill paid">${keysLen} Key Tersedia</span>`
+            : '<span class="status-pill failed">Stok Kosong (0)</span>';
+
+          const visPill = p.is_active
+            ? '<span class="status-pill paid">● Tampil</span>'
+            : '<span class="status-pill muted">○ Tersembunyi</span>';
+
+          return `
+            <tr data-row-key="local-${p.id}">
+              <td>
+                <div style="display:flex;align-items:center;gap:10px;min-width:190px;">
+                  <img src="${logoUrl}" alt="" class="prod-thumb" onerror="this.onerror=null;this.src='${ADMIN_FALLBACK_LOGO}';">
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;color:#fff;">${escapeHtml(p.name)}</div>
+                    <div style="font-size:0.73rem;color:var(--text-muted);margin-top:2px;">
+                      <span class="mono-code">${escapeHtml(p.slug)}</span> · ${escapeHtml(p.type || '-')}
+                    </div>
+                  </div>
+                </div>
+              </td>
+              <td>
+                <div style="font-weight:600;color:#e2e8f0;font-size:0.82rem;">${escapeHtml(p.region || '-')}</div>
+                <div style="font-size:0.73rem;color:var(--text-muted);">${escapeHtml(p.warranty || '-')}</div>
+              </td>
+              <td>${priceHtml}</td>
+              <td>${stockBadge}</td>
+              <td>${visPill}</td>
+              <td style="text-align:right;">
+                <div class="action-group">
+                  <button type="button" class="btn-table-action" data-lp-keys="${p.id}">🔑 Key (${keysLen})</button>
+                  <button type="button" class="btn-table-action" data-lp-edit="${p.id}">✏️ Edit</button>
+                  <button type="button" class="btn-table-action btn-del-review" data-lp-del="${p.id}">🗑️</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      renderPaginationBar(
+        paginationEl,
+        pageInfo,
+        state.filtered.length,
+        ({ page, perPage }) => {
+          state.page = page;
+          state.perPage = perPage;
+          renderTable();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      );
+    }
+
+    function togglePromoSection() {
+      const hasPromo = document.getElementById('lpHasPromo');
+      const wrap = document.getElementById('lpPromoOptions');
+      if (wrap && hasPromo) {
+        wrap.style.display = hasPromo.checked ? 'block' : 'none';
+      }
+    }
+
+    function toggleUnlimitedStock() {
+      const unlim = document.getElementById('lpIsUnlimitedStock');
+      const stockInput = document.getElementById('lpStock');
+      if (stockInput && unlim) {
+        stockInput.disabled = unlim.checked;
+        if (unlim.checked) {
+          stockInput.value = '999';
+        } else {
+          updateKeyCounters();
+        }
+      }
+    }
+
+    function openCreateOrEditModal(id = null) {
+      if (!lpModal) return;
+      const p = id ? state.all.find((x) => x.id === Number(id)) : null;
+      document.getElementById('lpEditId').value = p ? String(p.id) : '';
+      document.getElementById('localProdModalTitle').textContent = p ? `✏️ Edit Produk Lokal: ${p.name}` : '✨ Tambah Produk Lokal Baru';
+      document.getElementById('lpName').value = p ? p.name || '' : '';
+      document.getElementById('lpSlug').value = p ? p.slug || '' : '';
+      document.getElementById('lpType').value = p ? p.type || 'Digital License' : 'Digital License';
+      document.getElementById('lpLogo').value = p ? p.logo || '' : '';
+      document.getElementById('lpRegion').value = p ? p.region || 'Global' : 'Global';
+      document.getElementById('lpWarranty').value = p ? p.warranty || 'Garansi Full' : 'Garansi Full';
+      document.getElementById('lpPriceIDR').value = p ? String(p.price_idr || 0) : '';
+      document.getElementById('lpRefPriceIDR').value = p ? String(p.reference_price_idr || 0) : '';
+      document.getElementById('lpHasPromo').checked = p ? Boolean(p.has_promo) : false;
+      document.getElementById('lpPromoPriceIDR').value = p && p.promo_price_idr > 0 ? String(p.promo_price_idr) : '';
+      document.getElementById('lpIsUnlimitedStock').checked = p ? Boolean(p.is_unlimited_stock) : false;
+      document.getElementById('lpStockKeys').value = p && Array.isArray(p.stock_keys) ? p.stock_keys.join('\n') : '';
+      document.getElementById('lpStock').value = p ? String(p.stock || 0) : '0';
+      document.getElementById('lpDescription').value = p ? p.description || '' : '';
+      document.getElementById('lpTerms').value = p ? p.terms || '' : '';
+      document.getElementById('lpIsActive').checked = p ? Boolean(p.is_active) : true;
+      document.getElementById('lpIsForceOut').checked = p ? Boolean(p.is_force_out_of_stock) : false;
+
+      togglePromoSection();
+      toggleUnlimitedStock();
+      updateKeyCounters();
+      openModal(lpModal);
+    }
+
+    function openQuickKeys(id) {
+      const p = state.all.find((x) => x.id === Number(id));
+      if (!p || !qkModal) return;
+      state.quickEditId = p.id;
+      document.getElementById('quickKeysModalTitle').textContent = `🔑 Kelola Serial Key: ${p.name}`;
+      document.getElementById('quickKeysModalDesc').textContent = `Produk: ${p.slug} (${p.is_unlimited_stock ? 'Mode Unlimited' : 'Stok terhitung dari jumlah baris'})`;
+      document.getElementById('quickKeysTextarea').value = Array.isArray(p.stock_keys) ? p.stock_keys.join('\n') : '';
+      updateKeyCounters();
+      openModal(qkModal);
+    }
+
+    async function saveLocalProduct(e) {
+      if (e) e.preventDefault();
+      const editIdRaw = document.getElementById('lpEditId').value.trim();
+      const existing = editIdRaw ? state.all.find((x) => x.id === Number(editIdRaw)) : null;
+
+      const keys = parseKeysText(document.getElementById('lpStockKeys').value);
+      const isUnlimited = document.getElementById('lpIsUnlimitedStock').checked;
+      const hasPromo = document.getElementById('lpHasPromo').checked;
+      const promoPrice = hasPromo ? Math.max(0, parseInt(document.getElementById('lpPromoPriceIDR').value, 10) || 0) : 0;
+      const priceIdr = Math.max(0, parseInt(document.getElementById('lpPriceIDR').value, 10) || 0);
+      const refPriceInput = Math.max(0, parseInt(document.getElementById('lpRefPriceIDR').value, 10) || 0);
+
+      if (!document.getElementById('lpName').value.trim()) {
+        showToast('Nama produk wajib diisi', 'warning');
+        return;
+      }
+      if (priceIdr <= 0) {
+        showToast('Harga jual produk wajib lebih dari Rp 0', 'warning');
+        return;
+      }
+
+      // Preserve etalase ordering, sales_count, and existing reference_price_idr
+      const payload = {
+        name: document.getElementById('lpName').value.trim(),
+        slug: document.getElementById('lpSlug').value.trim(),
+        type: document.getElementById('lpType').value.trim() || 'Digital License',
+        logo: document.getElementById('lpLogo').value.trim(),
+        region: document.getElementById('lpRegion').value.trim() || 'Global',
+        warranty: document.getElementById('lpWarranty').value.trim() || 'Garansi Full',
+        description: document.getElementById('lpDescription').value.trim(),
+        terms: document.getElementById('lpTerms').value.trim(),
+        price_idr: priceIdr,
+        reference_price_idr: refPriceInput || (existing ? Number(existing.reference_price_idr) || 0 : 0),
+        promo_price_idr: promoPrice,
+        has_promo: hasPromo && promoPrice > 0,
+        stock: isUnlimited ? Math.max(1, parseInt(document.getElementById('lpStock').value, 10) || 999) : keys.length,
+        is_unlimited_stock: isUnlimited,
+        stock_keys: keys,
+        is_active: document.getElementById('lpIsActive').checked,
+        is_force_out_of_stock: document.getElementById('lpIsForceOut').checked,
+        display_order: existing ? Number(existing.display_order) || 0 : 0,
+        sales_count: existing ? Number(existing.sales_count ?? 10) : 10,
+      };
+
+      const btn = document.getElementById('btnSaveLocalProd');
+      const orig = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan...';
+      }
+
+      const savedScrollY = window.scrollY;
+      try {
+        const endpoint = existing ? `/api/admin/custom-products/${existing.id}` : '/api/admin/custom-products';
+        const method = existing ? 'PUT' : 'POST';
+        const res = await adminFetch(endpoint, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menyimpan produk lokal', 'error');
+          return;
+        }
+        const savedId = (json.data && json.data.id) || (existing ? existing.id : null);
+        closeModal(lpModal);
+        showToast(existing ? 'Produk lokal berhasil diperbarui' : 'Produk lokal baru berhasil ditambahkan', 'success');
+        await loadLocalProducts({
+          silent: true,
+          focusKey: savedId ? `local-${savedId}` : null,
+          savedScrollY,
+        });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
+    }
+
+    async function saveQuickKeys() {
+      if (!state.quickEditId) return;
+      const existing = state.all.find((x) => x.id === state.quickEditId);
+      if (!existing) return;
+
+      const keys = parseKeysText(document.getElementById('quickKeysTextarea').value);
+      const payload = {
+        name: existing.name,
+        slug: existing.slug,
+        type: existing.type,
+        logo: existing.logo,
+        region: existing.region,
+        warranty: existing.warranty,
+        description: existing.description,
+        terms: existing.terms,
+        price_idr: existing.price_idr,
+        reference_price_idr: Number(existing.reference_price_idr) || 0,
+        promo_price_idr: existing.promo_price_idr || 0,
+        has_promo: Boolean(existing.has_promo),
+        stock: existing.is_unlimited_stock ? existing.stock : keys.length,
+        is_unlimited_stock: Boolean(existing.is_unlimited_stock),
+        stock_keys: keys,
+        is_active: Boolean(existing.is_active),
+        is_force_out_of_stock: Boolean(existing.is_force_out_of_stock),
+        display_order: Number(existing.display_order) || 0,
+        sales_count: Number(existing.sales_count ?? 10),
+      };
+
+      const btn = document.getElementById('btnSaveQuickKeys');
+      const orig = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan...';
+      }
+
+      const savedScrollY = window.scrollY;
+      try {
+        const res = await adminFetch(`/api/admin/custom-products/${existing.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menyimpan serial key', 'error');
+          return;
+        }
+        closeModal(qkModal);
+        showToast(`Stok serial key diperbarui (${keys.length} key)`, 'success');
+        await loadLocalProducts({
+          silent: true,
+          focusKey: `local-${existing.id}`,
+          savedScrollY,
+        });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
+    }
+
+    async function deleteLocalProduct(id, btn) {
+      if (!armConfirm(btn, '⚠️ Yakin Hapus?')) return;
+      const savedScrollY = window.scrollY;
+      btn.disabled = true;
+      try {
+        const res = await adminFetch(`/api/admin/custom-products/${id}`, { method: 'DELETE' });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menghapus produk lokal', 'error');
+          return;
+        }
+        showToast('Produk lokal berhasil dihapus', 'success');
+        await loadLocalProducts({ silent: true, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      }
+    }
+
+    async function loadLocalProducts({ silent = false, focusKey = null, savedScrollY = null } = {}) {
+      if (!silent) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Memuat produk lokal...</td></tr>';
+      }
+      try {
+        const res = await adminFetch('/api/admin/custom-products');
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          if (!silent) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:#f87171;">${escapeHtml(json.error || 'Gagal memuat')}</td></tr>`;
+          }
+          return;
+        }
+        state.all = Array.isArray(json.data) ? json.data : [];
+        updateCounters();
+        applyFilterAndRender({ resetPage: !silent && !focusKey, focusKey, savedScrollY });
+      } catch (err) {
+        if (!silent) {
+          tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:#f87171;">Error koneksi: ${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+    }
+
+    // Bind table actions & toolbar
+    tbody.addEventListener('click', (e) => {
+      const keysBtn = e.target.closest('[data-lp-keys]');
+      if (keysBtn) {
+        openQuickKeys(keysBtn.dataset.lpKeys);
+        return;
+      }
+      const editBtn = e.target.closest('[data-lp-edit]');
+      if (editBtn) {
+        openCreateOrEditModal(editBtn.dataset.lpEdit);
+        return;
+      }
+      const delBtn = e.target.closest('[data-lp-del]');
+      if (delBtn) {
+        deleteLocalProduct(delBtn.dataset.lpDel, delBtn);
+      }
+    });
+
+    const refreshBtn = document.getElementById('btnRefreshLocalProds');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        await loadLocalProducts({ silent: true });
+        refreshBtn.disabled = false;
+        showToast('Daftar produk lokal diperbarui', 'info');
+      });
+    }
+
+    const createBtn = document.getElementById('btnOpenCreateLocalProd');
+    if (createBtn) createBtn.addEventListener('click', () => openCreateOrEditModal(null));
+
+    const lpForm = document.getElementById('localProductForm');
+    if (lpForm) lpForm.addEventListener('submit', saveLocalProduct);
+
+    const hasPromoEl = document.getElementById('lpHasPromo');
+    if (hasPromoEl) hasPromoEl.addEventListener('change', togglePromoSection);
+
+    const unlimEl = document.getElementById('lpIsUnlimitedStock');
+    if (unlimEl) unlimEl.addEventListener('change', toggleUnlimitedStock);
+
+    const lpKeysEl = document.getElementById('lpStockKeys');
+    if (lpKeysEl) lpKeysEl.addEventListener('input', updateKeyCounters);
+
+    const qkEl = document.getElementById('quickKeysTextarea');
+    if (qkEl) qkEl.addEventListener('input', updateKeyCounters);
+
+    const closeLpBtn = document.getElementById('closeLocalProdModalBtn');
+    const cancelLpBtn = document.getElementById('cancelLocalProdBtn');
+    if (closeLpBtn) closeLpBtn.addEventListener('click', () => closeModal(lpModal));
+    if (cancelLpBtn) cancelLpBtn.addEventListener('click', () => closeModal(lpModal));
+
+    const closeQkBtn = document.getElementById('closeQuickKeysModalBtn');
+    const cancelQkBtn = document.getElementById('cancelQuickKeysBtn');
+    const saveQkBtn = document.getElementById('btnSaveQuickKeys');
+    if (closeQkBtn) closeQkBtn.addEventListener('click', () => closeModal(qkModal));
+    if (cancelQkBtn) cancelQkBtn.addEventListener('click', () => closeModal(qkModal));
+    if (saveQkBtn) saveQkBtn.addEventListener('click', saveQuickKeys);
+
+    if (searchInput) searchInput.addEventListener('input', () => applyFilterAndRender({ resetPage: true }));
+    if (sortSelect) {
+      sortSelect.addEventListener('change', () => {
+        state.sort = sortSelect.value || 'name-asc';
+        applyFilterAndRender({ resetPage: true });
+      });
+    }
+    filterButtons.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const current = e.currentTarget;
+        state.filter = current.dataset.lpfilter || 'ALL';
+        filterButtons.forEach((b) => b.classList.toggle('active', b === current));
+        applyFilterAndRender({ resetPage: true });
+      });
+    });
+
+    registerPageRefresh(() => loadLocalProducts({ silent: true }));
+    loadLocalProducts({ silent: false });
+    return true;
+  }
+
+  // =========================================================================
+  // 6. ORDERS & DASHBOARD RECENT ORDERS CONTROLLER (orders.html + index.html)
+  // =========================================================================
+
+  function initOrdersController() {
+    const tbody = document.getElementById('ordersTableBody');
+    if (!tbody) return false;
+
+    const paginationEl = document.getElementById('ordersPagination');
+    const isOrdersPage = Boolean(paginationEl);
+    const colCount = isOrdersPage ? 8 : 7;
+    const searchInput = document.getElementById('searchOrderInput');
+    const filterButtons = Array.from(document.querySelectorAll('[data-order-filter]'));
+    const detailModal = document.getElementById('orderDetailModal');
+    const detailContent = document.getElementById('modalDetailContent');
+    const manualModal = document.getElementById('manualDeliverModal');
+
+    const state = {
+      orders: [],
+      filter: 'ALL',
+      page: 1,
+      perPage: isOrdersPage ? 25 : 12,
+      total: 0,
+      manualInvoice: null,
+    };
+
+    function parseDeliveredKeys(raw) {
+      if (!raw) return [];
+      if (Array.isArray(raw)) {
+        return raw.map((x) => (typeof x === 'string' ? x : x?.item || x?.key || x?.value || x?.code || JSON.stringify(x))).filter(Boolean);
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.map((x) => (typeof x === 'string' ? x : x?.item || x?.key || x?.value || x?.code || JSON.stringify(x))).filter(Boolean);
+        }
+      } catch (_) {}
+      return String(raw)
+        .split(/\r?\n/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+    }
+
+    function renderGatewayCell(o) {
+      const gw = String(o.payment_gateway || '').toUpperCase();
+      const method = String(o.payment_method || '').toUpperCase();
+      const channel = String(o.payment_channel || '').toUpperCase();
+
+      let badge = '<span class="pay-badge pay-badge-qris">QRIS</span>';
+      if (gw === 'BINANCE' || method === 'BINANCE_PAY') {
+        badge = '<span class="pay-badge pay-badge-binance">Binance Pay</span>';
+      } else if (gw === 'BEP20' || gw === 'USDT_BEP20' || method === 'USDT' || channel === 'USDT') {
+        badge = '<span class="pay-badge pay-badge-bep20">USDT BEP-20</span>';
+      } else if (channel && channel !== 'QRIS') {
+        badge = `<span class="pay-badge pay-badge-qris">${escapeHtml(channel)}</span>`;
+      }
+
+      const subParts = [];
+      if (o.crypto_amount_str) {
+        subParts.push(`<span class="mono-code">${escapeHtml(o.crypto_amount_str)} ${escapeHtml(o.crypto_currency || 'USDT')}</span>`);
+      } else if (o.unique_code > 0) {
+        subParts.push(`Kode +${o.unique_code}`);
+      }
+      if (o.discount_idr > 0) {
+        subParts.push(`Diskon ${formatIDR(o.discount_idr)}`);
+      }
+
+      return `
+        <div class="money-cell">${formatIDR(o.total_amount)}</div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;">
+          ${badge}
+          ${subParts.length ? `<span style="font-size:0.72rem;color:var(--text-muted);">${subParts.join(' · ')}</span>` : ''}
         </div>
       `;
     }
 
-    return `
-      <tr style="${isSuccess ? '' : 'background: rgba(239, 68, 68, 0.04);'}">
-        <td>
-          <div style="font-weight: 700; color: #fff; font-family: var(--font-mono); font-size: 0.82rem;">${formatLoginTime(l.login_at)}</div>
-        </td>
-        <td>
-          <span style="font-weight: 700; color: ${isSuccess ? '#a855f7' : '#f87171'}; font-family: var(--font-mono); font-size: 0.85rem;">${escapeHtml(l.username || 'admin')}</span>
-        </td>
-        <td>
-          ${statusPill}
-        </td>
-        <td>
-          <code class="${ipClass}" style="font-size: 0.85rem;">${escapeHtml(l.ip_address)}</code>
-        </td>
-        <td>
-          <div style="color: #93c5fd; font-size: 0.84rem; font-weight: 500;">${escapeHtml(l.location || 'Indonesia')}</div>
-        </td>
-        <td>
-          <div style="color: #cbd5e1; font-size: 0.78rem;">${escapeHtml(l.device_info || l.user_agent || '-')}</div>
-        </td>
-        <td>
-          ${reasonHtml}
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-// ==========================================
-// VOUCHER MANAGEMENT LOGIC
-// ==========================================
-let allAdminVouchers = [];
-
-async function loadAdminVouchers() {
-  const tbody = document.getElementById('vouchersTableBody');
-  if (!tbody) return;
-
-  try {
-    const res = await adminFetch('/api/admin/vouchers');
-    if (!res) return;
-    const json = await res.json();
-    if (json.success && json.data) {
-      allAdminVouchers = json.data;
-      updateVoucherStats();
-      renderAdminVouchersTable(allAdminVouchers);
-    } else {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: #f87171; padding: 2rem;">Gagal memuat voucher: ${escapeHtml(json.error || 'Server error')}</td></tr>`;
-    }
-  } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: #f87171; padding: 2rem;">Gagal menghubungi server admin.</td></tr>`;
-  }
-}
-
-function updateVoucherStats() {
-  const totalEl = document.getElementById('statTotalVouchers');
-  const activeEl = document.getElementById('statActiveVouchers');
-  const usedEl = document.getElementById('statUsedVouchers');
-
-  if (totalEl) totalEl.textContent = allAdminVouchers.length;
-
-  const now = new Date();
-  const activeCount = allAdminVouchers.filter(v => {
-    if (!v.is_active) return false;
-    if (v.used_count >= v.max_usage) return false;
-    if (v.expires_at && new Date(v.expires_at) < now) return false;
-    return true;
-  }).length;
-  if (activeEl) activeEl.textContent = activeCount;
-
-  const totalUsed = allAdminVouchers.reduce((sum, v) => sum + (v.used_count || 0), 0);
-  if (usedEl) usedEl.textContent = totalUsed;
-}
-
-function renderAdminVouchersTable(vouchers) {
-  const tbody = document.getElementById('vouchersTableBody');
-  if (!tbody) return;
-
-  if (!vouchers || vouchers.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 2.5rem;">
-          Belum ada voucher yang dibuat. Silakan terbitkan voucher promo baru melalui formulir di atas.
-        </td>
-      </tr>
-    `;
-    return;
-  }
-
-  const now = new Date();
-
-  tbody.innerHTML = vouchers.map(v => {
-    const isExpired = v.expires_at && new Date(v.expires_at) < now;
-    const isQuotaFull = v.used_count >= v.max_usage;
-
-    let statusPill = '<span class="status-pill paid">● Aktif</span>';
-    if (!v.is_active) {
-      statusPill = '<span class="status-pill failed">● Nonaktif</span>';
-    } else if (isQuotaFull) {
-      statusPill = '<span class="status-pill warning" style="background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35);">● Kuota Habis</span>';
-    } else if (isExpired) {
-      statusPill = '<span class="status-pill warning" style="background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35);">● Kedaluwarsa</span>';
+    function renderPaymentBadge(o) {
+      const s = String(o.payment_status || 'PENDING').toUpperCase();
+      if (s === 'PAID') return '<span class="status-pill paid">Lunas</span>';
+      if (s === 'EXPIRED' || s === 'CANCELLED') return `<span class="status-pill muted">${escapeHtml(s)}</span>`;
+      if (s === 'REFUNDED') return '<span class="status-pill muted">Refunded</span>';
+      if (s === 'FAILED') return '<span class="status-pill failed">Gagal</span>';
+      return '<span class="status-pill pending">Menunggu</span>';
     }
 
-    const usagePercent = Math.min(100, Math.round((v.used_count / v.max_usage) * 100));
-    const hmacBadge = v.signature_valid
-      ? '<span class="status-pill paid" style="font-size: 0.72rem; padding: 2px 8px;" title="Tanda tangan kriptografis HMAC terverifikasi sah">🔒 HMAC Sah</span>'
-      : '<span class="status-pill failed" style="font-size: 0.72rem; padding: 2px 8px;" title="Peringatan: Tanda tangan HMAC tidak cocok!">⚠️ Tidak Sah</span>';
-
-    const minSpendText = v.min_spend_idr > 0 ? formatIDR(v.min_spend_idr) : '<span style="color: var(--text-muted); font-size: 0.8rem;">Tanpa Minimum</span>';
-    const expiresText = v.expires_at ? formatLoginTime(v.expires_at) : '<span style="color: var(--text-muted); font-size: 0.8rem;">Selamanya</span>';
-
-    return `
-      <tr>
-        <td>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <code style="font-weight: 800; font-family: var(--font-mono); font-size: 0.92rem; color: #38bdf8; background: rgba(56, 189, 248, 0.08); padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(56, 189, 248, 0.2);">
-              ${escapeHtml(v.code)}
-            </code>
-            <button class="btn-action-mini" onclick="copyVoucherCode('${escapeHtml(v.code)}')" title="Salin Kode Voucher" style="padding: 2px 6px; font-size: 0.75rem;">
-              📋 Salin
-            </button>
-          </div>
-          ${v.note ? `<div style="font-size: 0.73rem; color: var(--text-muted); margin-top: 3px;">📝 ${escapeHtml(v.note)}</div>` : ''}
-        </td>
-        <td>
-          <div style="font-family: var(--font-mono); font-weight: 800; color: #10b981; font-size: 0.95rem;">
-            -${formatIDR(v.discount_idr)}
-          </div>
-        </td>
-        <td>
-          <div style="font-size: 0.82rem; font-weight: 700; color: #fff; margin-bottom: 3px;">
-            ${v.used_count} / ${v.max_usage} kali
-          </div>
-          <div style="width: 100px; height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden;">
-            <div style="width: ${usagePercent}%; height: 100%; background: ${usagePercent >= 100 ? '#ef4444' : '#60a5fa'}; border-radius: 3px;"></div>
-          </div>
-        </td>
-        <td>
-          <div style="font-size: 0.85rem;">${minSpendText}</div>
-        </td>
-        <td>
-          <div style="font-size: 0.82rem; color: ${isExpired ? '#f87171' : '#cbd5e1'};">${expiresText}</div>
-        </td>
-        <td>
-          ${hmacBadge}
-        </td>
-        <td>
-          ${statusPill}
-        </td>
-        <td style="text-align: right;">
-          <div style="display: flex; gap: 6px; justify-content: flex-end;">
-            <button class="btn-action-mini" onclick="toggleVoucherStatus(${v.id})" style="font-size: 0.75rem; color: ${v.is_active ? '#fbbf24' : '#10b981'};" title="${v.is_active ? 'Nonaktifkan voucher' : 'Aktifkan voucher'}">
-              ${v.is_active ? '⏸ Matikan' : '▶ Aktifkan'}
-            </button>
-            <button class="btn-action-mini" onclick="deleteVoucher(${v.id})" style="font-size: 0.75rem; color: #f87171;" title="Hapus voucher">
-              🗑️ Hapus
-            </button>
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-function filterVouchersTable() {
-  const query = (document.getElementById('searchVoucherInput')?.value || '').trim().toLowerCase();
-  if (!query) {
-    renderAdminVouchersTable(allAdminVouchers);
-    return;
-  }
-  const filtered = allAdminVouchers.filter(v => {
-    return v.code.toLowerCase().includes(query) || (v.note && v.note.toLowerCase().includes(query));
-  });
-  renderAdminVouchersTable(filtered);
-}
-
-function generateRandomVoucherCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let rand = '';
-  for (let i = 0; i < 6; i++) {
-    rand += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  const code = `DM-${rand}`;
-  const input = document.getElementById('vCode');
-  if (input) {
-    input.value = code;
-    input.focus();
-  }
-  showToast(`Kode unik di-generate: ${code} 🎲`);
-}
-
-function copyVoucherCode(code) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(code).then(() => {
-      showToast(`Kode ${code} disalin ke clipboard! 📋`);
-    }).catch(() => {
-      fallbackCopy(code);
-    });
-  } else {
-    fallbackCopy(code);
-  }
-}
-
-function fallbackCopy(text) {
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  document.body.appendChild(ta);
-  ta.select();
-  document.execCommand('copy');
-  document.body.removeChild(ta);
-  showToast(`Kode ${text} disalin! 📋`);
-}
-
-async function submitCreateVoucher() {
-  const btn = document.getElementById('btnSubmitVoucher');
-  const code = (document.getElementById('vCode')?.value || '').trim().toUpperCase();
-  const discount = parseInt(document.getElementById('vDiscount')?.value, 10) || 0;
-  const maxUsage = parseInt(document.getElementById('vMaxUsage')?.value, 10) || 1;
-  const minSpend = parseInt(document.getElementById('vMinSpend')?.value, 10) || 0;
-  const expiresAt = (document.getElementById('vExpiresAt')?.value || '').trim();
-  const note = (document.getElementById('vNote')?.value || '').trim();
-  const password = (document.getElementById('vAdminPassword')?.value || '').trim();
-
-  if (!code) {
-    alert('Kode voucher wajib diisi!');
-    document.getElementById('vCode')?.focus();
-    return;
-  }
-  if (discount < 500) {
-    alert('Potongan diskon minimal Rp 500!');
-    document.getElementById('vDiscount')?.focus();
-    return;
-  }
-  if (!password) {
-    alert('Password admin wajib diisi sebagai otorisasi keamanan penerbitan voucher!');
-    document.getElementById('vAdminPassword')?.focus();
-    return;
-  }
-
-  btn.disabled = true;
-  btn.textContent = 'Menandatangani & Menyimpan...';
-
-  try {
-    const res = await adminFetch('/api/admin/vouchers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        code: code,
-        discount_idr: discount,
-        max_usage: maxUsage,
-        min_spend_idr: minSpend,
-        expires_at: expiresAt,
-        note: note,
-        admin_password: password
-      })
-    });
-
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast(json.message || 'Voucher berhasil diterbitkan! ✨');
-      document.getElementById('createVoucherForm')?.reset();
-      await loadAdminVouchers();
-    } else {
-      alert('Gagal menerbitkan voucher: ' + (json.error || 'Terjadi kesalahan'));
-    }
-  } catch (err) {
-    alert('Gagal menghubungi server admin.');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '+ Terbitkan & Tanda Tangani Voucher';
-  }
-}
-
-async function toggleVoucherStatus(id) {
-  try {
-    const res = await adminFetch(`/api/admin/vouchers/${id}/toggle`, {
-      method: 'POST'
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast(json.message || 'Status voucher diperbarui! ✨');
-      await loadAdminVouchers();
-    } else {
-      alert('Gagal mengubah status: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Gagal menghubungi server admin.');
-  }
-}
-
-async function deleteVoucher(id, code) {
-  let vCode = code;
-  if (!vCode && Array.isArray(allAdminVouchers)) {
-    const found = allAdminVouchers.find(v => v.id === id);
-    if (found) vCode = found.code;
-  }
-  if (!vCode) vCode = `ID #${id}`;
-
-  if (!confirm(`Yakin ingin menghapus permanen voucher "${vCode}"?\nVoucher yang sudah dihapus tidak dapat dipulihkan.`)) {
-    return;
-  }
-
-  try {
-    const res = await adminFetch(`/api/admin/vouchers/${id}`, {
-      method: 'DELETE'
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast(json.message || 'Voucher berhasil dihapus! 🗑️');
-      await loadAdminVouchers();
-    } else {
-      alert('Gagal menghapus: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Gagal menghubungi server admin.');
-  }
-}
-
-// -------------------------------------------------------------
-// 9. SQLITE MAINTENANCE & CLEAN ENGINE
-// -------------------------------------------------------------
-async function loadDatabaseStats() {
-  const badge = document.getElementById('dbSizeBadge');
-  if (!badge) return;
-
-  try {
-    const res = await adminFetch('/api/admin/maintenance/stats');
-    if (!res) return;
-    const json = await res.json();
-    if (json.success && json.data) {
-      const d = json.data;
-      badge.textContent = `💾 Ukuran: ${d.file_size_human}`;
-
-      const elTotalOrders = document.getElementById('dbStatsTotalOrders');
-      if (elTotalOrders) elTotalOrders.textContent = d.total_orders;
-
-      const elExpiredOrders = document.getElementById('dbStatsExpiredOrders');
-      if (elExpiredOrders) elExpiredOrders.textContent = d.expired_orders;
-
-      const elOrdersWithKeys = document.getElementById('dbStatsOrdersWithKeys');
-      if (elOrdersWithKeys) elOrdersWithKeys.textContent = d.orders_with_delivered_items;
-
-      const elOldKeysCount = document.getElementById('dbStatsOldKeysCount');
-      if (elOldKeysCount) elOldKeysCount.textContent = `${d.delivered_keys_older_3d} item`;
-
-      const elAdminLogs = document.getElementById('dbStatsAdminLogs');
-      if (elAdminLogs) elAdminLogs.textContent = d.total_admin_logs;
-
-      const elFailedLogs = document.getElementById('dbStatsFailedLogs');
-      if (elFailedLogs) elFailedLogs.textContent = d.failed_admin_logs;
-
-      const elCachedProducts = document.getElementById('dbStatsCachedProducts');
-      if (elCachedProducts) elCachedProducts.textContent = `${d.cached_products_count} cache`;
-
-      const elVouchers = document.getElementById('dbStatsVouchers');
-      if (elVouchers) elVouchers.textContent = d.total_vouchers;
-
-      const elModalSize = document.getElementById('modalCurrentDbSize');
-      if (elModalSize) elModalSize.textContent = `${d.file_size_human} (${Number(d.file_size_bytes || 0).toLocaleString('id-ID')} bytes)`;
-    }
-  } catch (err) {
-    console.error('Failed to load database stats:', err);
-  }
-}
-
-function openDbMaintenanceModal() {
-  const modal = document.getElementById('dbMaintenanceModal');
-  if (!modal) return;
-  loadDatabaseStats();
-  const pwdInput = document.getElementById('cleanAdminPassword');
-  if (pwdInput) pwdInput.value = '';
-  modal.classList.add('open');
-}
-
-function closeDbMaintenanceModal() {
-  const modal = document.getElementById('dbMaintenanceModal');
-  if (modal) modal.classList.remove('open');
-}
-
-function setupDbMaintenanceUI() {
-  // Checkbox sub-option display toggles
-  const ordersCheck = document.getElementById('cleanOrdersCheck');
-  const ordersOptions = document.getElementById('cleanOrdersOptions');
-  const ordersScope = document.getElementById('cleanOrdersScope');
-  const ordersDays = document.getElementById('cleanOrdersDays');
-
-  if (ordersCheck && ordersOptions) {
-    ordersCheck.addEventListener('change', () => {
-      ordersOptions.style.display = ordersCheck.checked ? 'flex' : 'none';
-    });
-  }
-
-  if (ordersScope && ordersDays) {
-    ordersScope.addEventListener('change', () => {
-      ordersDays.style.display = ordersScope.value === 'older_than' ? 'inline-block' : 'none';
-    });
-  }
-
-  const keysCheck = document.getElementById('cleanKeysCheck');
-  const keysOptions = document.getElementById('cleanKeysOptions');
-  if (keysCheck && keysOptions) {
-    keysCheck.addEventListener('change', () => {
-      keysOptions.style.display = keysCheck.checked ? 'block' : 'none';
-    });
-  }
-
-  const logsCheck = document.getElementById('cleanLogsCheck');
-  const logsOptions = document.getElementById('cleanLogsOptions');
-  if (logsCheck && logsOptions) {
-    logsCheck.addEventListener('change', () => {
-      logsOptions.style.display = logsCheck.checked ? 'block' : 'none';
-    });
-  }
-
-  const vouchersCheck = document.getElementById('cleanVouchersCheck');
-  const vouchersOptions = document.getElementById('cleanVouchersOptions');
-  if (vouchersCheck && vouchersOptions) {
-    vouchersCheck.addEventListener('change', () => {
-      vouchersOptions.style.display = vouchersCheck.checked ? 'block' : 'none';
-    });
-  }
-
-  // Open & Close triggers
-  document.getElementById('btnOpenDbMaintenance')?.addEventListener('click', openDbMaintenanceModal);
-  document.getElementById('closeDbMaintenanceModalBtn')?.addEventListener('click', closeDbMaintenanceModal);
-  document.getElementById('closeDbMaintenanceModalBtn2')?.addEventListener('click', closeDbMaintenanceModal);
-
-  // Submit trigger
-  document.getElementById('btnSubmitDbClean')?.addEventListener('click', submitDatabaseClean);
-}
-
-async function submitDatabaseClean() {
-  const cleanOrders = document.getElementById('cleanOrdersCheck')?.checked || false;
-  const cleanKeys = document.getElementById('cleanKeysCheck')?.checked || false;
-  const cleanLogs = document.getElementById('cleanLogsCheck')?.checked || false;
-  const cleanVouchers = document.getElementById('cleanVouchersCheck')?.checked || false;
-  const cleanCached = document.getElementById('cleanCachedProductsCheck')?.checked || false;
-  const vacuum = document.getElementById('vacuumDbCheck')?.checked || false;
-  const password = (document.getElementById('cleanAdminPassword')?.value || '').trim();
-
-  if (!cleanOrders && !cleanKeys && !cleanLogs && !cleanVouchers && !cleanCached && !vacuum) {
-    alert('Silakan pilih setidaknya satu opsi pembersihan data atau optimasi SQLite VACUUM!');
-    return;
-  }
-
-  if (!password) {
-    alert('Password admin wajib diisi sebagai otorisasi keamanan tindakan pembersihan database!');
-    document.getElementById('cleanAdminPassword')?.focus();
-    return;
-  }
-
-  const ordersScope = document.getElementById('cleanOrdersScope')?.value || 'expired';
-  const ordersDays = parseInt(document.getElementById('cleanOrdersDays')?.value || '3', 10);
-  const keysDays = parseInt(document.getElementById('cleanKeysDays')?.value || '3', 10);
-  const logsScope = document.getElementById('cleanLogsScope')?.value || 'older_than_7';
-  const vouchersScope = document.getElementById('cleanVouchersScope')?.value || 'expired_or_used';
-
-  let confirmMsg = 'Konfirmasi eksekusi pemeliharaan database SQLite?\n\nTindakan ini akan memproses opsi terpilih secara permanen.';
-  if (cleanOrders && ordersScope === 'all') {
-    confirmMsg = '⚠️ PERINGATAN KRITIS: Anda memilih opsi menghapus SELURUH riwayat pesanan toko!\n\nTindakan ini bersifat PERMANEN dan TIDAK DAPAT DIBATALKAN.\nApakah Anda benar-benar yakin ingin melanjutkan?';
-  }
-
-  if (!confirm(confirmMsg)) {
-    return;
-  }
-
-  const btn = document.getElementById('btnSubmitDbClean');
-  btn.disabled = true;
-  btn.textContent = '⏳ Menjalankan Pembersihan & VACUUM...';
-
-  const payload = {
-    clean_orders: cleanOrders,
-    orders_mode: ordersScope.toUpperCase(),
-    orders_scope: ordersScope,
-    orders_older_days: ordersDays,
-    orders_older_than_days: ordersDays,
-    clean_delivered_keys: cleanKeys,
-    keys_older_days: keysDays,
-    delivered_keys_older_than_days: keysDays,
-    clean_login_logs: cleanLogs,
-    logs_mode: logsScope.toUpperCase(),
-    login_logs_scope: logsScope,
-    clean_vouchers: cleanVouchers,
-    vouchers_mode: vouchersScope.toUpperCase(),
-    vouchers_scope: vouchersScope,
-    clean_cached_products: cleanCached,
-    run_vacuum: vacuum,
-    vacuum: vacuum,
-    admin_password: password
-  };
-
-  try {
-    const res = await adminFetch('/api/admin/maintenance/clean', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-
-    if (!res) return;
-    const json = await res.json();
-
-    if (json.success && json.data) {
-      const d = json.data;
-      const sizeBefore = d.size_before || d.database_size_before || '-';
-      const sizeAfter = d.size_after || d.database_size_after || '-';
-      const spaceFreed = d.space_freed || '-';
-      const ordersDel = d.orders_deleted ?? 0;
-      const keysDel = d.delivered_keys_cleared ?? d.keys_cleaned ?? 0;
-      const logsDel = d.admin_logs_deleted ?? d.logs_deleted ?? 0;
-      const vouchersDel = d.vouchers_deleted ?? 0;
-      const cacheDel = d.cached_products_deleted ?? d.cached_cleaned ?? 0;
-      const isVacuumed = d.vacuumed || d.vacuum_executed;
-      const summaryMsg = `✅ Pembersihan Database Berhasil Dilakukan!\n\n` +
-        `• Ukuran Awal: ${sizeBefore}\n` +
-        `• Ukuran Akhir: ${sizeAfter}\n` +
-        `• Ruang Dihemat: ${spaceFreed}\n` +
-        `• Pesanan Dihapus: ${ordersDel}\n` +
-        `• Serial Key Dikosongkan: ${keysDel}\n` +
-        `• Log Login Dihapus: ${logsDel}\n` +
-        `• Voucher Dihapus: ${vouchersDel}\n` +
-        `• Cache Dikosongkan: ${cacheDel}\n` +
-        `• SQLite VACUUM: ${isVacuumed ? 'Selesai' : 'Dilewati'}`;
-
-      alert(summaryMsg);
-      showToast('Database SQLite berhasil dibersihkan! 🧹');
-      closeDbMaintenanceModal();
-      await loadDatabaseStats();
-      if (typeof loadStats === 'function') await loadStats();
-      if (typeof loadOrders === 'function') await loadOrders();
-    } else {
-      alert('Gagal membersihkan database: ' + (json.error || 'Terjadi kesalahan sistem'));
-    }
-  } catch (err) {
-    alert('Gagal menghubungi server admin: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '⚠️ Mulai Eksekusi Pembersihan';
-  }
-}
-
-// -------------------------------------------------------------
-// 7. PRODUK MANDIRI / LOKAL (CUSTOM PRODUCTS) LOGIC
-// -------------------------------------------------------------
-let allLocalProducts = [];
-let filteredLocalProducts = [];
-let currentLpFilter = 'ALL';
-let currentEditingLocalProductId = null;
-let currentQuickKeysProductId = null;
-
-async function loadLocalProducts() {
-  const tbody = document.getElementById('localProductsTableBody');
-  if (!tbody) return;
-
-  tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 2.5rem; color: var(--text-muted);">Memuat daftar produk mandiri...</td></tr>`;
-
-  try {
-    const res = await adminFetch('/api/admin/custom-products');
-    if (!res) return;
-    const json = await res.json();
-    if (!json.success || !json.data) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 2.5rem; color: #f87171;">Gagal memuat produk mandiri: ${escapeHtml(json.error || 'Server error')}</td></tr>`;
-      return;
-    }
-
-    allLocalProducts = json.data;
-    updateLocalProductsStats();
-    applyLocalProductFilter();
-  } catch (err) {
-    console.error('Failed to load local products:', err);
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 2.5rem; color: #f87171;">Koneksi gagal: ${escapeHtml(err.message)}</td></tr>`;
-  }
-}
-
-function updateLocalProductsStats() {
-  const total = allLocalProducts.length;
-  const active = allLocalProducts.filter(p => p.is_active && !p.is_force_out_of_stock).length;
-  let totalKeys = 0;
-  let emptyCount = 0;
-
-  allLocalProducts.forEach(p => {
-    const kCount = (p.stock_keys || []).length;
-    totalKeys += kCount;
-    if (kCount === 0) emptyCount++;
-  });
-
-  if (document.getElementById('cntTotalLocalProds')) document.getElementById('cntTotalLocalProds').textContent = total;
-  if (document.getElementById('cntActiveLocalProds')) document.getElementById('cntActiveLocalProds').textContent = active;
-  if (document.getElementById('cntTotalStockKeys')) document.getElementById('cntTotalStockKeys').textContent = totalKeys;
-  if (document.getElementById('cntEmptyStockKeys')) document.getElementById('cntEmptyStockKeys').textContent = emptyCount;
-}
-
-function applyLocalProductFilter() {
-  const query = (document.getElementById('searchLocalProdInput')?.value || '').toLowerCase().trim();
-
-  filteredLocalProducts = allLocalProducts.filter(p => {
-    // Tab filter
-    const keyCount = (p.stock_keys || []).length;
-    if (currentLpFilter === 'ACTIVE' && (!p.is_active || p.is_force_out_of_stock)) return false;
-    if (currentLpFilter === 'HAS_KEYS' && keyCount === 0) return false;
-    if (currentLpFilter === 'EMPTY_KEYS' && keyCount > 0) return false;
-    if (currentLpFilter === 'HIDDEN' && p.is_active) return false;
-
-    // Search query
-    if (query) {
-      const name = (p.name || '').toLowerCase();
-      const slug = (p.slug || '').toLowerCase();
-      const type = (p.type || '').toLowerCase();
-      if (!name.includes(query) && !slug.includes(query) && !type.includes(query)) return false;
-    }
-
-    return true;
-  });
-
-  renderLocalProductsTable();
-}
-
-function renderLocalProductsTable() {
-  const tbody = document.getElementById('localProductsTableBody');
-  if (!tbody) return;
-
-  if (filteredLocalProducts.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 3rem; color: var(--text-muted);">Tidak ada produk mandiri yang sesuai filter atau pencarian.</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = filteredLocalProducts.map(p => {
-    const keyCount = (p.stock_keys || []).length;
-    const hasPromo = p.has_promo && p.promo_price_idr > 0;
-    const defaultLogo = p.logo || '/icons/package.svg';
-
-    return `
-      <tr>
-        <td>
-          <div style="display: flex; align-items: center; gap: 12px;">
-            <img src="${escapeHtml(defaultLogo)}" alt="${escapeHtml(p.name)}" 
-                 style="width: 42px; height: 42px; border-radius: 8px; object-fit: cover; background: rgba(255,255,255,0.05); border: 1px solid var(--border-subtle);"
-                 onerror="this.src='/icons/package.svg';">
-            <div>
-              <div style="font-weight: 700; color: #fff; font-size: 0.92rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                <span>${escapeHtml(p.name)}</span>
-                <span class="badge" style="background: rgba(99,102,241,0.15); color: #a5b4fc; font-size: 0.7rem; border: 1px solid rgba(99,102,241,0.3);">✨ Mandiri</span>
-              </div>
-              <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 3px;">
-                <code style="color: #94a3b8; font-size: 0.72rem;">/${escapeHtml(p.slug)}</code> • ${escapeHtml(p.type || 'Digital')}
-              </div>
-            </div>
-          </div>
-        </td>
-        <td>
-          <div style="font-size: 0.82rem; font-weight: 600; color: #cbd5e1;">${escapeHtml(p.region || 'Global')}</div>
-          <div style="font-size: 0.75rem; color: #10b981; margin-top: 2px;">🛡️ ${escapeHtml(p.warranty || 'Garansi Toko')}</div>
-        </td>
-        <td>
-          ${hasPromo ? `
-            <div>
-              <span style="font-weight: 700; color: #fbbf24; font-family: var(--font-mono); font-size: 0.95rem;">${formatIDR(p.promo_price_idr)}</span>
-              <span class="badge" style="background: rgba(245,158,11,0.2); color: #fbbf24; font-size: 0.68rem; margin-left: 4px;">PROMO</span>
-            </div>
-            <div style="text-decoration: line-through; color: var(--text-muted); font-size: 0.75rem; font-family: var(--font-mono);">${formatIDR(p.price_idr)}</div>
-          ` : `
-            <div style="font-weight: 700; color: #10b981; font-family: var(--font-mono); font-size: 0.95rem;">${formatIDR(p.price_idr)}</div>
-          `}
-        </td>
-        <td>
-          <div style="display: flex; align-items: center; gap: 6px;">
-            ${p.is_unlimited_stock ? `
-              <span class="badge" style="background: rgba(16,185,129,0.15); color: #34d399; border: 1px solid rgba(16,185,129,0.3); font-size: 0.75rem; font-weight: 700;">
-                ∞ Unlimited
-              </span>
-            ` : keyCount > 0 ? `
-              <span class="badge badge-stock" style="font-size: 0.75rem; font-weight: 700;">
-                ● ${keyCount}/10 Key
-              </span>
-            ` : `
-              <span class="badge badge-stock" style="font-size: 0.75rem; font-weight: 700;">
-                ● ${p.stock ?? 0} Stok (CS)
-              </span>
-            `}
-          </div>
-          <div style="margin-top: 4px;">
-            <button class="btn-action-mini" style="font-size: 0.7rem; padding: 2px 8px; color: #a5b4fc; background: rgba(99,102,241,0.12); border-color: rgba(99,102,241,0.3);" onclick="openQuickKeysModal(${p.id})">
-              🔑 Kelola Key (${keyCount})
-            </button>
-          </div>
-        </td>
-        <td>
-          ${p.is_force_out_of_stock ? `
-            <span class="badge badge-stock empty" style="font-size: 0.72rem;">⚡ Stok Habis</span>
-          ` : p.is_active ? `
-            <span class="badge badge-stock" style="font-size: 0.72rem;">● Aktif</span>
-          ` : `
-            <span class="badge badge-region" style="font-size: 0.72rem; color: #94a3b8;">○ Nonaktif</span>
-          `}
-        </td>
-        <td style="text-align: right;">
-          <div style="display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap;">
-            <button class="btn-action-mini" onclick="editLocalProduct(${p.id})">Edit</button>
-            <button class="btn-action-mini" style="color: #f87171; border-color: rgba(239,68,68,0.3); background: rgba(239,68,68,0.1);" onclick="deleteLocalProduct(${p.id})">Hapus</button>
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-function openCreateLocalProductModal() {
-  currentEditingLocalProductId = null;
-  document.getElementById('localProdModalTitle').textContent = '✨ Tambah Produk Mandiri Baru';
-  document.getElementById('lpEditId').value = '';
-  document.getElementById('lpName').value = '';
-  document.getElementById('lpSlug').value = '';
-  document.getElementById('lpType').value = 'Digital';
-  document.getElementById('lpLogo').value = '';
-  document.getElementById('lpRegion').value = 'Global';
-  document.getElementById('lpWarranty').value = 'Full Garansi';
-  document.getElementById('lpPriceIDR').value = '';
-  document.getElementById('lpRefPriceIDR').value = '';
-  document.getElementById('lpHasPromo').checked = false;
-  document.getElementById('lpPromoOptions').style.display = 'none';
-  document.getElementById('lpPromoPriceIDR').value = '';
-
-  const lpStockEl = document.getElementById('lpStock');
-  if (lpStockEl) {
-    lpStockEl.value = '10';
-    lpStockEl.disabled = false;
-  }
-  const lpUnlimEl = document.getElementById('lpIsUnlimitedStock');
-  if (lpUnlimEl) lpUnlimEl.checked = false;
-
-  document.getElementById('lpStockKeys').value = '';
-  updateLocalKeysCounter();
-  document.getElementById('lpDescription').value = '';
-  document.getElementById('lpTerms').value = 'Membeli berarti menyetujui seluruh ketentuan garansi.';
-  document.getElementById('lpIsActive').checked = true;
-  document.getElementById('lpIsForceOut').checked = false;
-
-  document.getElementById('localProductModal')?.classList.add('open');
-}
-
-function editLocalProduct(id) {
-  const p = allLocalProducts.find(item => item.id === id);
-  if (!p) return;
-
-  currentEditingLocalProductId = id;
-  document.getElementById('localProdModalTitle').textContent = '✏️ Edit Produk Mandiri: ' + p.name;
-  document.getElementById('lpEditId').value = p.id;
-  document.getElementById('lpName').value = p.name || '';
-  document.getElementById('lpSlug').value = p.slug || '';
-  document.getElementById('lpType').value = p.type || '';
-  document.getElementById('lpLogo').value = p.logo || '';
-  document.getElementById('lpRegion').value = p.region || 'Global';
-  document.getElementById('lpWarranty').value = p.warranty || '';
-  document.getElementById('lpPriceIDR').value = p.price_idr || '';
-  document.getElementById('lpRefPriceIDR').value = p.reference_price_idr || '';
-  document.getElementById('lpHasPromo').checked = !!p.has_promo;
-  document.getElementById('lpPromoOptions').style.display = p.has_promo ? 'block' : 'none';
-  document.getElementById('lpPromoPriceIDR').value = p.promo_price_idr || '';
-
-  const lpStockEl = document.getElementById('lpStock');
-  if (lpStockEl) {
-    lpStockEl.value = (p.stock !== undefined && p.stock !== null) ? p.stock : 10;
-    lpStockEl.disabled = !!p.is_unlimited_stock;
-  }
-  const lpUnlimEl = document.getElementById('lpIsUnlimitedStock');
-  if (lpUnlimEl) lpUnlimEl.checked = !!p.is_unlimited_stock;
-
-  document.getElementById('lpStockKeys').value = (p.stock_keys || []).join('\n');
-  updateLocalKeysCounter();
-  document.getElementById('lpDescription').value = p.description || '';
-  document.getElementById('lpTerms').value = p.terms || '';
-  document.getElementById('lpIsActive').checked = p.is_active;
-  document.getElementById('lpIsForceOut').checked = p.is_force_out_of_stock;
-
-  document.getElementById('localProductModal')?.classList.add('open');
-}
-
-function closeLocalProductModal() {
-  document.getElementById('localProductModal')?.classList.remove('open');
-  currentEditingLocalProductId = null;
-}
-
-function updateLocalKeysCounter() {
-  const val = document.getElementById('lpStockKeys')?.value || '';
-  const lines = val.split('\n').map(s => s.trim()).filter(Boolean);
-  const counterEl = document.getElementById('lpKeyCounter');
-  if (counterEl) {
-    counterEl.textContent = `${lines.length} / 10 key terisi`;
-    if (lines.length > 10) {
-      counterEl.style.color = '#f87171';
-      counterEl.textContent = `${lines.length} / 10 key (Maksimal 10! Baris lebih akan dipotong)`;
-    } else {
-      counterEl.style.color = '#818cf8';
-    }
-  }
-
-  // Auto-sync manual stock input with serial keys count if keys are present and not unlimited
-  const lpStockEl = document.getElementById('lpStock');
-  const lpUnlimEl = document.getElementById('lpIsUnlimitedStock');
-  if (lines.length > 0 && lpStockEl && (!lpUnlimEl || !lpUnlimEl.checked)) {
-    lpStockEl.value = lines.length;
-  }
-}
-
-async function saveLocalProduct() {
-  const btn = document.getElementById('btnSaveLocalProd');
-  const name = document.getElementById('lpName')?.value.trim();
-  const priceIDR = parseFloat(document.getElementById('lpPriceIDR')?.value);
-
-  if (!name) {
-    alert('Nama produk wajib diisi.');
-    document.getElementById('lpName')?.focus();
-    return;
-  }
-  if (isNaN(priceIDR) || priceIDR < 0) {
-    alert('Harga produk wajib diisi dengan angka valid.');
-    document.getElementById('lpPriceIDR')?.focus();
-    return;
-  }
-
-  const rawKeys = (document.getElementById('lpStockKeys')?.value || '')
-    .split('\n')
-    .map(s => s.trim())
-    .filter(Boolean);
-
-  if (rawKeys.length > 10) {
-    if (!confirm(`Anda memasukkan ${rawKeys.length} serial key, sedangkan batas maksimal adalah 10 key. Lanjutkan dengan memotong 10 key pertama?`)) {
-      return;
-    }
-  }
-
-  const stockKeys = rawKeys.slice(0, 10);
-  const hasPromo = document.getElementById('lpHasPromo')?.checked || false;
-  let promoPrice = parseFloat(document.getElementById('lpPromoPriceIDR')?.value) || 0;
-  if (!hasPromo) promoPrice = 0;
-
-  const isUnlimitedStock = !!document.getElementById('lpIsUnlimitedStock')?.checked;
-  const rawStock = parseInt(document.getElementById('lpStock')?.value, 10);
-  const stockVal = isNaN(rawStock) ? 10 : Math.max(0, rawStock);
-  const refPriceVal = parseFloat(document.getElementById('lpRefPriceIDR')?.value) || 0;
-
-  const payload = {
-    name: name,
-    slug: document.getElementById('lpSlug')?.value.trim(),
-    type: document.getElementById('lpType')?.value.trim() || 'Digital',
-    logo: document.getElementById('lpLogo')?.value.trim(),
-    region: document.getElementById('lpRegion')?.value.trim() || 'Global',
-    warranty: document.getElementById('lpWarranty')?.value.trim() || 'Full Garansi',
-    description: document.getElementById('lpDescription')?.value.trim(),
-    terms: document.getElementById('lpTerms')?.value.trim(),
-    price_idr: priceIDR,
-    reference_price_idr: refPriceVal,
-    promo_price_idr: promoPrice,
-    has_promo: hasPromo,
-    stock: stockVal,
-    is_unlimited_stock: isUnlimitedStock,
-    is_active: document.getElementById('lpIsActive')?.checked ?? true,
-    is_force_out_of_stock: document.getElementById('lpIsForceOut')?.checked ?? false,
-    stock_keys: stockKeys
-  };
-
-  btn.disabled = true;
-  btn.textContent = 'Menyimpan...';
-
-  try {
-    const isEdit = !!currentEditingLocalProductId;
-    const url = isEdit ? `/api/admin/custom-products/${currentEditingLocalProductId}` : '/api/admin/custom-products';
-    const method = isEdit ? 'PUT' : 'POST';
-
-    const res = await adminFetch(url, {
-      method: method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-
-    if (!res) return;
-    const json = await res.json();
-
-    if (json.success) {
-      showToast(isEdit ? 'Produk mandiri berhasil diperbarui! ✨' : 'Produk mandiri baru berhasil ditambahkan! 🚀');
-      closeLocalProductModal();
-      await loadLocalProducts();
-    } else {
-      alert('Gagal menyimpan produk: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Simpan Produk Mandiri';
-  }
-}
-
-async function deleteLocalProduct(id, name) {
-  const prod = allLocalProducts.find(item => item.id === id);
-  const prodName = name || (prod ? prod.name : `ID #${id}`);
-  if (!confirm(`Yakin ingin menghapus produk mandiri "${prodName}" secara permanen dari database? Seluruh sisa key untuk produk ini juga akan terhapus.`)) {
-    return;
-  }
-
-  try {
-    const res = await adminFetch(`/api/admin/custom-products/${id}`, {
-      method: 'DELETE'
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Produk mandiri berhasil dihapus.');
-      await loadLocalProducts();
-    } else {
-      alert('Gagal menghapus produk: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  }
-}
-
-function openQuickKeysModal(productId) {
-  const p = allLocalProducts.find(item => item.id === productId);
-  if (!p) return;
-
-  currentQuickKeysProductId = productId;
-  document.getElementById('quickKeysModalTitle').textContent = `🔑 Kelola Key: ${p.name}`;
-  document.getElementById('quickKeysModalDesc').textContent = `Masukkan serial key / lisensi (maksimal 10). Saat ini ada ${(p.stock_keys || []).length} key tersimpan.`;
-  document.getElementById('quickKeysTextarea').value = (p.stock_keys || []).join('\n');
-  updateQuickKeysCounter();
-
-  document.getElementById('quickKeysModal')?.classList.add('open');
-}
-
-function closeQuickKeysModal() {
-  document.getElementById('quickKeysModal')?.classList.remove('open');
-  currentQuickKeysProductId = null;
-}
-
-function updateQuickKeysCounter() {
-  const lines = (document.getElementById('quickKeysTextarea')?.value || '')
-    .split('\n')
-    .map(s => s.trim())
-    .filter(Boolean);
-  const counterEl = document.getElementById('quickKeysCounter');
-  if (counterEl) {
-    counterEl.textContent = `${lines.length} / 10 key`;
-    if (lines.length > 10) {
-      counterEl.style.color = '#f87171';
-      counterEl.textContent = `${lines.length} / 10 key (Maksimal 10! Lebih akan dipotong)`;
-    } else {
-      counterEl.style.color = '#818cf8';
-    }
-  }
-}
-
-async function saveQuickKeys() {
-  if (!currentQuickKeysProductId) return;
-  const p = allLocalProducts.find(item => item.id === currentQuickKeysProductId);
-  if (!p) return;
-
-  const btn = document.getElementById('btnSaveQuickKeys');
-  const rawKeys = (document.getElementById('quickKeysTextarea')?.value || '')
-    .split('\n')
-    .map(s => s.trim())
-    .filter(Boolean);
-
-  if (rawKeys.length > 10) {
-    if (!confirm(`Anda memasukkan ${rawKeys.length} key, melebihi kuota 10 key. Potong menjadi 10 key pertama?`)) return;
-  }
-
-  const stockKeys = rawKeys.slice(0, 10);
-
-  btn.disabled = true;
-  btn.textContent = 'Menyimpan...';
-
-  const payload = {
-    name: p.name,
-    slug: p.slug,
-    type: p.type,
-    logo: p.logo,
-    region: p.region,
-    warranty: p.warranty,
-    description: p.description,
-    terms: p.terms,
-    price_idr: p.price_idr,
-    promo_price_idr: p.promo_price_idr,
-    has_promo: p.has_promo,
-    stock: stockKeys.length > 0 ? stockKeys.length : p.stock,
-    is_unlimited_stock: stockKeys.length > 0 ? false : !!p.is_unlimited_stock,
-    is_active: p.is_active,
-    is_force_out_of_stock: p.is_force_out_of_stock,
-    stock_keys: stockKeys
-  };
-
-  try {
-    const res = await adminFetch(`/api/admin/custom-products/${currentQuickKeysProductId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast(`Stok key untuk ${p.name} berhasil diperbarui (${stockKeys.length} key) ✨`);
-      closeQuickKeysModal();
-      await loadLocalProducts();
-    } else {
-      alert('Gagal menyimpan key: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Simpan Perubahan Key';
-  }
-}
-
-function setupLocalProductsUI() {
-  document.getElementById('btnOpenCreateLocalProd')?.addEventListener('click', openCreateLocalProductModal);
-  document.getElementById('closeLocalProdModalBtn')?.addEventListener('click', closeLocalProductModal);
-  document.getElementById('cancelLocalProdBtn')?.addEventListener('click', closeLocalProductModal);
-  document.getElementById('btnSaveLocalProd')?.addEventListener('click', saveLocalProduct);
-
-  document.getElementById('lpHasPromo')?.addEventListener('change', (e) => {
-    const opt = document.getElementById('lpPromoOptions');
-    if (opt) opt.style.display = e.target.checked ? 'block' : 'none';
-  });
-
-  document.getElementById('lpIsUnlimitedStock')?.addEventListener('change', (e) => {
-    const stockEl = document.getElementById('lpStock');
-    if (stockEl) {
-      stockEl.disabled = e.target.checked;
-      if (e.target.checked) {
-        stockEl.dataset.prevVal = stockEl.value;
-        stockEl.value = '9999';
-      } else {
-        stockEl.value = stockEl.dataset.prevVal || '10';
+    function renderFulfillmentBadge(o) {
+      const f = String(o.fulfillment_status || 'PENDING').toUpperCase();
+      if (f === 'SUCCESS') return '<span class="status-pill paid">✅ Terkirim</span>';
+      if (f === 'FAILED') return '<span class="status-pill failed">❌ Gagal</span>';
+      if (f === 'PENDING_MANUAL_DELIVERY') return '<span class="status-pill manual">🖐️ Manual</span>';
+      if (f === 'HOLD_PRICE_SPIKE') return '<span class="status-pill warning">⚠️ Harga Naik</span>';
+      if (f === 'HOLD_INSUFFICIENT_BOT_BALANCE') return '<span class="status-pill warning">⚠️ Saldo Kurang</span>';
+      if (f.startsWith('HOLD_')) return `<span class="status-pill warning">⚠️ ${escapeHtml(f)}</span>`;
+      if (o.payment_status === 'EXPIRED' || o.payment_status === 'CANCELLED') {
+        return '<span class="status-pill muted">—</span>';
       }
+      return `<span class="status-pill muted">⏳ ${escapeHtml(f)}</span>`;
     }
-  });
 
-  document.getElementById('lpStockKeys')?.addEventListener('input', updateLocalKeysCounter);
-
-  // Filter tag buttons
-  document.querySelectorAll('[data-lpfilter]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      document.querySelectorAll('[data-lpfilter]').forEach(b => b.classList.remove('active'));
-      e.target.classList.add('active');
-      currentLpFilter = e.target.dataset.lpfilter;
-      applyLocalProductFilter();
-    });
-  });
-
-  // Search input
-  document.getElementById('searchLocalProdInput')?.addEventListener('input', applyLocalProductFilter);
-
-  // Quick keys modal handlers
-  document.getElementById('closeQuickKeysModalBtn')?.addEventListener('click', closeQuickKeysModal);
-  document.getElementById('cancelQuickKeysBtn')?.addEventListener('click', closeQuickKeysModal);
-  document.getElementById('quickKeysTextarea')?.addEventListener('input', updateQuickKeysCounter);
-  document.getElementById('btnSaveQuickKeys')?.addEventListener('click', saveQuickKeys);
-
-  // Close modals on backdrop click
-  document.getElementById('localProductModal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'localProductModal') closeLocalProductModal();
-  });
-  document.getElementById('quickKeysModal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'quickKeysModal') closeQuickKeysModal();
-  });
-}
-
-// -------------------------------------------------------------
-// 8. MANUAL DELIVER KEYS MODAL LOGIC (UNTUK ORDER)
-// -------------------------------------------------------------
-let currentManualDeliverInvoice = '';
-
-function openManualDeliverModal(invoice) {
-  currentManualDeliverInvoice = invoice;
-  const invEl = document.getElementById('mdInvoiceText');
-  if (invEl) invEl.textContent = invoice;
-  const inputEl = document.getElementById('mdKeysInput');
-  if (inputEl) inputEl.value = '';
-
-  document.getElementById('manualDeliverModal')?.classList.add('open');
-}
-
-function closeManualDeliverModal() {
-  document.getElementById('manualDeliverModal')?.classList.remove('open');
-  currentManualDeliverInvoice = '';
-}
-
-async function submitManualDeliver() {
-  if (!currentManualDeliverInvoice) return;
-  const keys = (document.getElementById('mdKeysInput')?.value || '')
-    .split('\n')
-    .map(s => s.trim())
-    .filter(Boolean);
-
-  if (keys.length === 0) {
-    alert('Harap masukkan minimal 1 lisensi / serial key untuk dikirimkan ke pembeli.');
-    document.getElementById('mdKeysInput')?.focus();
-    return;
-  }
-
-  const btn = document.getElementById('btnSubmitManualDeliver');
-  btn.disabled = true;
-  btn.textContent = 'Mengirimkan Lisensi...';
-
-  try {
-    const res = await adminFetch(`/api/admin/orders/${encodeURIComponent(currentManualDeliverInvoice)}/manual-deliver-keys`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ keys: keys })
-    });
-
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Lisensi berhasil dikirim dan pesanan diselesaikan! 🎉');
-      closeManualDeliverModal();
-      document.getElementById('orderDetailModal')?.classList.remove('open');
-      if (typeof loadOrders === 'function') await loadOrders();
-    } else {
-      alert('Gagal mengirimkan lisensi: ' + (json.error || 'Server error'));
+    function filterOrdersClientSide(list) {
+      const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      return list.filter((o) => {
+        if (state.filter === 'PAID' && o.payment_status !== 'PAID') return false;
+        if (state.filter === 'PENDING' && o.payment_status !== 'PENDING') return false;
+        if (state.filter === 'EXPIRED' && o.payment_status !== 'EXPIRED' && o.payment_status !== 'CANCELLED') return false;
+        if (state.filter === 'FAILED' && o.payment_status !== 'FAILED' && o.fulfillment_status !== 'FAILED') return false;
+        if (state.filter === 'HOLD' && !String(o.fulfillment_status || '').startsWith('HOLD_')) return false;
+        if (state.filter === 'MANUAL' && o.fulfillment_status !== 'PENDING_MANUAL_DELIVERY') return false;
+        if (!q) return true;
+        return (
+          String(o.invoice_number || '').toLowerCase().includes(q) ||
+          String(o.product_name || '').toLowerCase().includes(q) ||
+          String(o.product_slug || '').toLowerCase().includes(q) ||
+          String(o.claim_code || '').toLowerCase().includes(q) ||
+          String(o.customer_contact || '').toLowerCase().includes(q) ||
+          String(o.customer_email || '').toLowerCase().includes(q) ||
+          String(o.payment_gateway || '').toLowerCase().includes(q) ||
+          String(o.payment_method || '').toLowerCase().includes(q) ||
+          String(o.tx_hash || '').toLowerCase().includes(q) ||
+          String(o.binance_tx_id || '').toLowerCase().includes(q)
+        );
+      });
     }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Kirim Lisensi Sekarang';
-  }
-}
 
-function setupManualDeliverUI() {
-  document.getElementById('closeManualDeliverModalBtn')?.addEventListener('click', closeManualDeliverModal);
-  document.getElementById('cancelManualDeliverBtn')?.addEventListener('click', closeManualDeliverModal);
-  document.getElementById('btnSubmitManualDeliver')?.addEventListener('click', submitManualDeliver);
-  document.getElementById('manualDeliverModal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'manualDeliverModal') closeManualDeliverModal();
-  });
-}
+    function renderRows(rowsToRender, totalCount, isClientPaginated) {
+      let displayRows = rowsToRender;
+      let pageInfo = { page: state.page, perPage: state.perPage };
 
-// -------------------------------------------------------------
-// 9. REVIEWS & ETALASE MANAGEMENT ENGINE (/admin/reviews)
-// -------------------------------------------------------------
-let allEtalaseProducts = [];
-let filteredEtalaseProducts = [];
-let allAdminReviews = [];
-let filteredAdminReviews = [];
+      if (isClientPaginated) {
+        pageInfo = paginateList(rowsToRender, state.page, state.perPage);
+        state.page = pageInfo.page;
+        displayRows = pageInfo.slice;
+        totalCount = pageInfo.total;
+      }
 
-async function loadEtalaseProducts() {
-  const tbody = document.getElementById('etalaseTableBody');
-  if (!tbody) return;
+      if (!displayRows.length) {
+        tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Tidak ada pesanan yang cocok dengan filter saat ini.</td></tr>`;
+        if (paginationEl) renderPaginationBar(paginationEl, pageInfo, 0, () => {});
+        return;
+      }
 
-  tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">Memuat produk etalase & lokal...</td></tr>`;
+      tbody.innerHTML = displayRows
+        .map((o) => {
+          const canRetry = o.payment_status === 'PAID' && (o.fulfillment_status === 'FAILED' || String(o.fulfillment_status || '').startsWith('HOLD_'));
+          const canManual = o.payment_status === 'PAID' && o.fulfillment_status !== 'SUCCESS';
+          const claimText = o.claim_code ? `<span class="mono-code" style="color:#93c5fd;font-weight:700;">${escapeHtml(o.claim_code)}</span>` : '-';
+          const actionsHtml = `
+            <div class="action-group">
+              ${canRetry ? `<button type="button" class="btn-retry" data-order-act="retry" data-inv="${escapeAttr(o.invoice_number)}" title="Proses ulang fulfillment">↻ Retry</button>` : ''}
+              ${canManual ? `<button type="button" class="btn-table-action" data-order-act="manual" data-inv="${escapeAttr(o.invoice_number)}" title="Kirim key manual" aria-label="Kirim key manual">🔑</button>` : ''}
+              <button type="button" class="btn-table-action" data-order-act="detail" data-inv="${escapeAttr(o.invoice_number)}">👁️ Detail</button>
+            </div>
+          `;
 
-  try {
-    // 1. Fetch from unified etalase endpoint
-    const res = await adminFetch('/api/admin/etalase-products');
-    if (!res) return;
+          if (!isOrdersPage) {
+            // 7-column Dashboard table matching index.html thead:
+            // Invoice & Waktu | Produk & Qty | Total & Metode | Status Bayar | Status Pengiriman | Kode Klaim | Aksi
+            return `
+              <tr data-row-key="${escapeAttr(o.invoice_number)}">
+                <td>
+                  <div class="mono-code" style="font-weight:700;color:#fff;font-size:0.82rem;">${escapeHtml(o.invoice_number)}</div>
+                  <div style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(formatDateWIB(o.created_at))}</div>
+                  <div style="font-size:0.72rem;color:#94a3b8;">${escapeHtml(o.customer_contact || o.customer_email || '-')}</div>
+                </td>
+                <td>
+                  <div style="font-weight:600;color:#fff;">${escapeHtml(o.product_name || o.product_slug)}</div>
+                  <div style="font-size:0.72rem;color:var(--text-muted);">Qty: <strong>${Number(o.quantity) || 1}</strong></div>
+                </td>
+                <td>${renderGatewayCell(o)}</td>
+                <td>${renderPaymentBadge(o)}</td>
+                <td>${renderFulfillmentBadge(o)}</td>
+                <td>${claimText}</td>
+                <td style="text-align:right;">${actionsHtml}</td>
+              </tr>
+            `;
+          }
 
-    let products = [];
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        products = json.data;
+          // 8-column Orders table matching orders.html thead:
+          // Invoice & Waktu | Pembeli | Produk & Qty | Total & Metode | Status Bayar | Pengiriman | Kode Klaim | Aksi
+          return `
+            <tr data-row-key="${escapeAttr(o.invoice_number)}">
+              <td>
+                <div class="mono-code" style="font-weight:700;color:#fff;font-size:0.81rem;">${escapeHtml(o.invoice_number)}</div>
+                <div style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(formatDateWIB(o.created_at))}</div>
+              </td>
+              <td>
+                <div style="font-size:0.81rem;color:#e2e8f0;">${escapeHtml(o.customer_contact || '-')}</div>
+                <div style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(o.customer_email || '-')}</div>
+              </td>
+              <td>
+                <div style="font-weight:600;color:#fff;">${escapeHtml(o.product_name || o.product_slug)}</div>
+                <div style="font-size:0.72rem;color:var(--text-muted);">Qty: <strong>${Number(o.quantity) || 1}</strong></div>
+              </td>
+              <td>${renderGatewayCell(o)}</td>
+              <td>${renderPaymentBadge(o)}</td>
+              <td>${renderFulfillmentBadge(o)}</td>
+              <td>${claimText}</td>
+              <td style="text-align:right;">${actionsHtml}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      if (paginationEl) {
+        renderPaginationBar(
+          paginationEl,
+          { page: state.page, perPage: state.perPage },
+          totalCount,
+          ({ page, perPage }) => {
+            state.page = page;
+            state.perPage = perPage;
+            loadOrders({ silent: false });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        );
       }
     }
 
-    // 2. Self-healing fallback: if unified endpoint returned empty or failed, fetch separately
-    if (!products || products.length === 0) {
+    function openOrderDetail(invoice) {
+      const o = state.orders.find((x) => x.invoice_number === invoice);
+      if (!o || !detailModal || !detailContent) return;
+
+      const keys = parseDeliveredKeys(o.delivered_items);
+      const keysHtml = keys.length
+        ? keys
+            .map(
+              (k, i) => `
+              <div class="license-item-box" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <code class="mono-code" style="font-size:0.82rem;color:#34d399;word-break:break-all;">${i + 1}. ${escapeHtml(k)}</code>
+                <button type="button" class="btn-action-mini" data-copy-val="${escapeAttr(k)}">Salin</button>
+              </div>
+            `
+            )
+            .join('')
+        : '<div style="font-size:0.82rem;color:var(--text-muted);">Belum ada lisensi/key yang dikirimkan.</div>';
+
+      const cryptoDetails = [];
+      if (o.payment_gateway) cryptoDetails.push(`Gateway: <strong>${escapeHtml(o.payment_gateway)}</strong> (${escapeHtml(o.payment_method || '-')})`);
+      if (o.gateway_order_id) cryptoDetails.push(`Ref Gateway: <span class="mono-code">${escapeHtml(o.gateway_order_id)}</span>`);
+      if (o.crypto_amount_str) cryptoDetails.push(`Nominal Kripto: <span class="mono-code">${escapeHtml(o.crypto_amount_str)} ${escapeHtml(o.crypto_currency || 'USDT')}</span>`);
+      if (o.binance_tx_id) cryptoDetails.push(`Binance Tx ID: <span class="mono-code">${escapeHtml(o.binance_tx_id)}</span>`);
+      if (o.tx_hash) cryptoDetails.push(`Tx Hash (${escapeHtml(o.network || 'BSC')}): <span class="mono-code">${escapeHtml(o.tx_hash)}</span>`);
+
+      const canRetry = o.payment_status === 'PAID' && (o.fulfillment_status === 'FAILED' || String(o.fulfillment_status || '').startsWith('HOLD_'));
+      const canForce = o.payment_status === 'PAID' && o.fulfillment_status !== 'SUCCESS';
+      const canManual = o.payment_status !== 'CANCELLED' && o.fulfillment_status !== 'SUCCESS';
+      const canRefund = o.payment_status === 'PAID';
+
+      detailContent.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px;">
+          <div style="background:rgba(255,255,255,0.03);border:1px solid var(--admin-border);border-radius:10px;padding:12px;">
+            <div style="font-size:0.72rem;color:var(--text-muted);text-transform:uppercase;">Invoice &amp; Klaim</div>
+            <div class="mono-code" style="font-weight:700;color:#fff;margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span>${escapeHtml(o.invoice_number)}</span>
+              <button type="button" class="btn-action-mini" data-copy-val="${escapeAttr(o.invoice_number)}">Salin</button>
+            </div>
+            <div style="font-size:0.78rem;color:#93c5fd;margin-top:4px;">
+              Kode Klaim: <span class="mono-code">${escapeHtml(o.claim_code || '-')}</span>
+              ${o.claim_code ? `<button type="button" class="btn-action-mini" style="margin-left:4px;" data-copy-val="${escapeAttr(o.claim_code)}">Salin</button>` : ''}
+            </div>
+          </div>
+          <div style="background:rgba(255,255,255,0.03);border:1px solid var(--admin-border);border-radius:10px;padding:12px;">
+            <div style="font-size:0.72rem;color:var(--text-muted);text-transform:uppercase;">Pembeli</div>
+            <div style="font-weight:600;color:#fff;margin-top:4px;">${escapeHtml(o.customer_contact || '-')}</div>
+            <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px;">${escapeHtml(o.customer_email || '-')}</div>
+          </div>
+        </div>
+
+        <div style="background:rgba(255,255,255,0.025);border:1px solid var(--admin-border);border-radius:10px;padding:12px;margin-bottom:14px;font-size:0.83rem;line-height:1.6;">
+          <div><strong>Produk:</strong> ${escapeHtml(o.product_name || o.product_slug)} × <strong>${Number(o.quantity) || 1}</strong></div>
+          <div><strong>Total Tagihan:</strong> ${formatIDR(o.total_amount)} ${o.voucher_code ? `(Voucher <code class="mono-code">${escapeHtml(o.voucher_code)}</code> -${formatIDR(o.discount_idr)})` : ''}</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
+            <strong>Status:</strong> ${renderPaymentBadge(o)} ${renderFulfillmentBadge(o)}
+          </div>
+          ${cryptoDetails.length ? `<div style="margin-top:6px;color:#cbd5e1;">${cryptoDetails.join(' · ')}</div>` : ''}
+          ${o.digitalcore_order_id ? `<div style="margin-top:4px;"><strong>Upstream ID:</strong> <span class="mono-code">${escapeHtml(o.digitalcore_order_id)}</span></div>` : ''}
+          <div style="margin-top:4px;font-size:0.76rem;color:var(--text-muted);">Dibuat: ${escapeHtml(formatDateWIB(o.created_at, true))} ${o.paid_at ? `· Lunas: ${escapeHtml(formatDateWIB(o.paid_at, true))}` : ''}</div>
+        </div>
+
+        ${
+          o.fulfillment_error
+            ? `<div style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.32);color:#fca5a5;padding:10px 12px;border-radius:8px;font-size:0.8rem;margin-bottom:14px;">
+                <strong>Catatan Error:</strong> ${escapeHtml(o.fulfillment_error)}
+               </div>`
+            : ''
+        }
+
+        <div style="margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:0.84rem;color:#fff;">🔑 Lisensi / Kredensial Terkirim (${keys.length})</strong>
+            ${keys.length > 1 ? `<button type="button" class="btn-action-mini" data-copy-val="${escapeAttr(keys.join('\n'))}">Salin Semua Key</button>` : ''}
+          </div>
+          ${keysHtml}
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid var(--admin-border);padding-top:12px;">
+          ${canRetry ? `<button type="button" class="btn-retry" data-detail-act="retry" data-inv="${escapeAttr(o.invoice_number)}">↻ Proses Ulang Fulfillment</button>` : ''}
+          ${canForce ? `<button type="button" class="btn-nav" data-detail-act="force" data-inv="${escapeAttr(o.invoice_number)}">⚡ Force Fulfill</button>` : ''}
+          ${canManual ? `<button type="button" class="btn-buy" data-detail-act="manual" data-inv="${escapeAttr(o.invoice_number)}">🔑 Kirim Key Manual</button>` : ''}
+          ${canRefund ? `<button type="button" class="btn-nav" data-detail-act="refund" data-inv="${escapeAttr(o.invoice_number)}">↺ Tandai Refund</button>` : ''}
+          <button type="button" class="btn-nav" style="color:#f87171;border-color:rgba(239,68,68,0.35);" data-detail-act="delete" data-inv="${escapeAttr(o.invoice_number)}">🗑️ Hapus Pesanan</button>
+        </div>
+      `;
+
+      openModal(detailModal);
+    }
+
+    function openManualDeliverModal(invoice) {
+      if (!manualModal) return;
+      state.manualInvoice = invoice;
+      const invEl = document.getElementById('mdInvoiceText');
+      const keysEl = document.getElementById('mdKeysInput');
+      if (invEl) invEl.textContent = invoice;
+      if (keysEl) keysEl.value = '';
+      openModal(manualModal);
+    }
+
+    async function executeOrderAction(action, invoice, btn = null) {
+      const savedScrollY = window.scrollY;
+      if (action === 'detail') {
+        openOrderDetail(invoice);
+        return;
+      }
+      if (action === 'manual') {
+        closeModal(detailModal);
+        openManualDeliverModal(invoice);
+        return;
+      }
+      if (action === 'delete' && btn && !armConfirm(btn, '⚠️ Klik Sekali Lagi Hapus')) {
+        return;
+      }
+      if (action === 'refund' && btn && !armConfirm(btn, '⚠️ Konfirmasi Refund?')) {
+        return;
+      }
+
+      if (btn) btn.disabled = true;
       try {
-        const [pRes, lpRes] = await Promise.all([
-          adminFetch('/api/admin/products').catch(() => null),
-          adminFetch('/api/admin/custom-products').catch(() => null)
-        ]);
-
-        if (lpRes && lpRes.ok) {
-          const lpJson = await lpRes.json();
-          if (lpJson.success && Array.isArray(lpJson.data)) {
-            lpJson.data.forEach(lp => {
-              products.push({
-                slug: lp.slug,
-                name: lp.name,
-                original_name: lp.name,
-                type: lp.type,
-                logo: lp.logo,
-                region: lp.region,
-                is_active: lp.is_active,
-                display_order: lp.display_order || 0,
-                sales_count: lp.sales_count || 10,
-                source: 'LOCAL'
-              });
-            });
-          }
+        let res = null;
+        if (action === 'retry') {
+          res = await adminFetch('/api/admin/retry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ invoice }),
+          });
+        } else if (action === 'force') {
+          res = await adminFetch(`/api/admin/orders/${encodeURIComponent(invoice)}/force-fulfill`, { method: 'POST' });
+        } else if (action === 'refund') {
+          res = await adminFetch(`/api/admin/orders/${encodeURIComponent(invoice)}/mark-refunded`, { method: 'POST' });
+        } else if (action === 'delete') {
+          res = await adminFetch(`/api/admin/orders/${encodeURIComponent(invoice)}`, { method: 'DELETE' });
         }
-
-        if (pRes && pRes.ok) {
-          const pJson = await pRes.json();
-          if (pJson.success && Array.isArray(pJson.data)) {
-            pJson.data.forEach(p => {
-              products.push({
-                slug: p.slug,
-                name: p.name || p.original_name,
-                original_name: p.original_name,
-                type: p.type || p.original_type,
-                logo: p.logo,
-                region: p.region,
-                is_active: p.is_active,
-                display_order: p.display_order || 0,
-                sales_count: p.sales_count || 10,
-                source: 'DIGITALCORE'
-              });
-            });
-          }
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Aksi pesanan gagal dijalankan', 'error');
+          return;
         }
-      } catch (fallbackErr) {
-        console.warn('Fallback catalog fetch error:', fallbackErr);
+        closeModal(detailModal);
+        showToast(json.message || 'Status pesanan berhasil diperbarui', 'success');
+        await loadOrders({
+          silent: true,
+          focusKey: action === 'delete' ? null : invoice,
+          savedScrollY,
+        });
+        loadStats({ force: true });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 
-    allEtalaseProducts = products;
-
-    // Update Product Select options in Create Review Modal & Review Filter
-    populateProductSelectOptions(allEtalaseProducts);
-
-    // Update stats
-    const prioritizedCount = allEtalaseProducts.filter(p => p.display_order > 0).length;
-    const prioEl = document.getElementById('cntPrioritizedProds');
-    if (prioEl) prioEl.textContent = prioritizedCount;
-
-    applyEtalaseFilter();
-
-  } catch (err) {
-    console.error('Failed to load etalase products:', err);
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="6" style="text-align: center; padding: 2.5rem; color: #f87171;">
-          <div>Gagal memuat produk: ${escapeHtml(err.message)}</div>
-          <button class="btn-nav" onclick="loadEtalaseProducts()" style="margin-top: 10px; font-size: 0.8rem;">🔄 Coba Lagi</button>
-        </td>
-      </tr>
-    `;
-  }
-}
-
-function populateProductSelectOptions(products) {
-  const crSelect = document.getElementById('crProductSlug');
-  const filterSelect = document.getElementById('filterReviewProductSelect');
-
-  const currentCrVal = crSelect ? crSelect.value : '';
-  const currentFilterVal = filterSelect ? filterSelect.value : '';
-
-  if (crSelect) {
-    crSelect.innerHTML = `<option value="">-- Pilih Produk --</option>` +
-      products.map(p => {
-        let srcLabel = 'DigitalCore';
-        if (p.source === 'LOCAL') srcLabel = 'Lokal';
-        else if (p.source === 'SILVEX') srcLabel = 'Silvex AI';
-        return `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name)} (${srcLabel})</option>`;
-      }).join('');
-    if (currentCrVal) crSelect.value = currentCrVal;
-  }
-
-  if (filterSelect) {
-    filterSelect.innerHTML = `<option value="">Semua Produk</option>` +
-      products.map(p => `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name)}</option>`).join('');
-    if (currentFilterVal) filterSelect.value = currentFilterVal;
-  }
-}
-
-function applyEtalaseFilter() {
-  const query = (document.getElementById('searchEtalaseInput')?.value || '').trim().toLowerCase();
-
-  filteredEtalaseProducts = allEtalaseProducts.filter(p => {
-    return (p.name || '').toLowerCase().includes(query) ||
-           (p.slug || '').toLowerCase().includes(query) ||
-           (p.type || '').toLowerCase().includes(query);
-  });
-
-  // Sort: display_order > 0 ascending first, then display_order == 0, then by name
-  filteredEtalaseProducts.sort((a, b) => {
-    const aOrder = a.display_order || 0;
-    const bOrder = b.display_order || 0;
-    if (aOrder > 0 && bOrder > 0) return aOrder - bOrder;
-    if (aOrder > 0 && bOrder === 0) return -1;
-    if (aOrder === 0 && bOrder > 0) return 1;
-    return (a.name || '').localeCompare(b.name || '');
-  });
-
-  renderEtalaseTable();
-}
-
-function renderEtalaseTable() {
-  const tbody = document.getElementById('etalaseTableBody');
-  const countText = document.getElementById('etalaseProdCountText');
-  if (!tbody) return;
-
-  if (countText) {
-    countText.textContent = `Menampilkan ${filteredEtalaseProducts.length} dari ${allEtalaseProducts.length} produk`;
-  }
-
-  if (filteredEtalaseProducts.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">Tidak ada produk yang cocok dengan pencarian.</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = filteredEtalaseProducts.map(p => {
-    let sourceBadge = `<span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.3);">🌐 DigitalCore</span>`;
-    if (p.source === 'LOCAL') {
-      sourceBadge = `<span class="badge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.3);">✨ Lokal Mandiri</span>`;
-    } else if (p.source === 'SILVEX') {
-      sourceBadge = `<span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);">🤖 Silvex AI</span>`;
-    }
-
-    const statusBadge = p.is_active
-      ? `<span class="badge badge-stock">● Aktif</span>`
-      : `<span class="badge badge-stock empty">● Nonaktif</span>`;
-
-    const logoSrc = p.logo || 'https://via.placeholder.com/38?text=DC';
-    const isPrio = (p.display_order || 0) > 0;
-    const currentSales = p.sales_count !== undefined ? p.sales_count : 10;
-
-    return `
-      <tr data-slug="${escapeHtml(p.slug)}">
-        <td>
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <img src="${logoSrc}" alt="" style="width: 38px; height: 38px; border-radius: 8px; object-fit: cover; border: 1px solid var(--border-subtle);" onerror="this.src='https://via.placeholder.com/38?text=DC'">
-            <div style="min-width: 0;">
-              <div style="font-weight: 700; color: #fff; font-size: 0.9rem;">${escapeHtml(p.name)}</div>
-              <div style="font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono);">${escapeHtml(p.slug)}</div>
-            </div>
-          </div>
-        </td>
-        <td>
-          <div>${sourceBadge}</div>
-          <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 3px;">${escapeHtml(p.type || 'Digital')}</div>
-        </td>
-        <td>${statusBadge}</td>
-        <td style="text-align: center;">
-          <input type="number" min="0" class="stat-input-num input-display-order ${isPrio ? 'highlight-gold' : ''}" value="${p.display_order || 0}">
-          ${isPrio ? `<div style="font-size: 0.7rem; color: #fbbf24; font-weight: 600; margin-top: 2px;">★ Prioritas #${p.display_order}</div>` : `<div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Default (0)</div>`}
-        </td>
-        <td style="text-align: center;">
-          <input type="number" min="0" class="stat-input-num input-sales-count" value="${currentSales}">
-          <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">terjual</div>
-        </td>
-        <td style="text-align: center;">
-          <button type="button" class="btn-buy btn-save-etalase" data-slug="${escapeHtml(p.slug)}" style="padding: 0.4rem 0.85rem; font-size: 0.8rem;">
-            💾 Simpan
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-async function saveProductEtalaseStats(slug, rowEl, btn) {
-  if (!slug || !rowEl) {
-    alert('Elemen baris produk tidak ditemukan');
-    return;
-  }
-
-  const orderEl = rowEl.querySelector('.input-display-order');
-  const salesEl = rowEl.querySelector('.input-sales-count');
-
-  if (!orderEl || !salesEl) {
-    alert('Input data etalase tidak ditemukan');
-    return;
-  }
-
-  const displayOrder = parseInt(orderEl.value, 10) || 0;
-  const rawSales = parseInt(salesEl.value, 10);
-  const salesCount = isNaN(rawSales) || rawSales < 0 ? 0 : rawSales;
-
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = 'Menyimpan...';
-  }
-
-  try {
-    const res = await adminFetch(`/api/admin/products/${encodeURIComponent(slug)}/display-stats`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        display_order: displayOrder,
-        sales_count: salesCount
-      })
-    });
-
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Urutan etalase & terjual disimpan! 💾');
-
-      // Update in memory
-      const item = allEtalaseProducts.find(p => p.slug === slug);
-      if (item) {
-        item.display_order = displayOrder;
-        item.sales_count = salesCount;
+    async function submitManualDeliver() {
+      if (!state.manualInvoice) return;
+      const invoice = state.manualInvoice;
+      const raw = (document.getElementById('mdKeysInput')?.value || '').trim();
+      const keys = raw.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+      if (keys.length === 0) {
+        showToast('Masukkan minimal satu lisensi / serial key', 'warning');
+        return;
       }
 
-      const prioCount = allEtalaseProducts.filter(p => p.display_order > 0).length;
-      const prioEl = document.getElementById('cntPrioritizedProds');
-      if (prioEl) prioEl.textContent = prioCount;
+      const btn = document.getElementById('btnSubmitManualDeliver');
+      const orig = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Mengirim...';
+      }
 
-      applyEtalaseFilter();
-    } else {
-      alert('Gagal menyimpan: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = '💾 Simpan';
-    }
-  }
-}
-
-async function loadAdminReviews() {
-  const tbody = document.getElementById('reviewsTableBody');
-  if (!tbody) return;
-
-  tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">Memuat data ulasan...</td></tr>`;
-
-  try {
-    const res = await adminFetch('/api/admin/reviews?limit=200');
-    if (!res) return;
-    const json = await res.json();
-    if (!json.success || !json.data) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 2.5rem; color: #f87171;">Gagal memuat ulasan: ${json.error || 'Server error'}</td></tr>`;
-      return;
-    }
-
-    allAdminReviews = json.data;
-
-    // Update stats
-    const total = allAdminReviews.length;
-    const visible = allAdminReviews.filter(r => r.is_visible).length;
-
-    const cntTotalEl = document.getElementById('cntTotalReviews');
-    if (cntTotalEl) cntTotalEl.textContent = total;
-
-    const cntVisEl = document.getElementById('cntVisibleReviews');
-    if (cntVisEl) cntVisEl.textContent = visible;
-
-    applyReviewFilter();
-
-  } catch (err) {
-    console.error('Failed to load reviews:', err);
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 2.5rem; color: #f87171;">Error: ${err.message}</td></tr>`;
-  }
-}
-
-function applyReviewFilter() {
-  const query = (document.getElementById('searchReviewInput')?.value || '').trim().toLowerCase();
-  const slugFilter = document.getElementById('filterReviewProductSelect')?.value || '';
-
-  filteredAdminReviews = allAdminReviews.filter(r => {
-    if (slugFilter && r.product_slug !== slugFilter) return false;
-    if (!query) return true;
-    return (r.author_name || '').toLowerCase().includes(query) ||
-           (r.review_text || '').toLowerCase().includes(query) ||
-           (r.product_slug || '').toLowerCase().includes(query) ||
-           (r.order_invoice || '').toLowerCase().includes(query);
-  });
-
-  renderReviewsTable();
-}
-
-function renderReviewsTable() {
-  const tbody = document.getElementById('reviewsTableBody');
-  const countText = document.getElementById('reviewsCountText');
-  if (!tbody) return;
-
-  if (countText) {
-    countText.textContent = `Menampilkan ${filteredAdminReviews.length} dari ${allAdminReviews.length} ulasan`;
-  }
-
-  if (filteredAdminReviews.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">Tidak ada ulasan ditemukan.</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = filteredAdminReviews.map(r => {
-    const isVisible = !!r.is_visible;
-    const statusBadge = isVisible
-      ? `<span class="badge badge-stock">● Tampil</span>`
-      : `<span class="badge badge-stock empty">● Disembunyikan</span>`;
-
-    const isVerified = !!r.order_invoice;
-    const verifiedBadge = isVerified
-      ? `<span class="verified-buyer-badge" style="font-size: 0.65rem;" title="Invoice: ${escapeHtml(r.order_invoice)}">✓ Pembeli Lunas</span>`
-      : `<span class="badge" style="background: rgba(255,255,255,0.06); color: var(--text-muted); font-size: 0.65rem;">Manual Admin</span>`;
-
-    let starsStr = '';
-    for (let i = 1; i <= 5; i++) {
-      starsStr += i <= r.rating ? '★' : '☆';
+      const savedScrollY = window.scrollY;
+      try {
+        const res = await adminFetch(`/api/admin/orders/${encodeURIComponent(invoice)}/manual-deliver-keys`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ keys }),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal mengirim lisensi manual', 'error');
+          return;
+        }
+        closeModal(manualModal);
+        showToast(json.message || 'Lisensi manual berhasil dikirim ke pembeli', 'success');
+        await loadOrders({ silent: true, focusKey: invoice, savedScrollY });
+        loadStats({ force: true });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
     }
 
-    return `
-      <tr>
-        <td style="font-family: var(--font-mono); color: var(--text-muted); font-size: 0.8rem;">#${r.id}</td>
-        <td>
-          <div style="font-weight: 700; color: #fff; font-size: 0.88rem;">${escapeHtml(r.product_slug)}</div>
-        </td>
-        <td>
-          <div style="font-weight: 600; color: #fff; font-size: 0.85rem;">${escapeHtml(r.author_name || 'Anonim')}</div>
-          <div style="margin-top: 3px;">${verifiedBadge}</div>
-        </td>
-        <td>
-          <div style="color: #fbbf24; font-size: 0.95rem; letter-spacing: 1px;">${starsStr}</div>
-          <div style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono);">${r.rating}.0 / 5.0</div>
-        </td>
-        <td>
-          <div style="font-size: 0.82rem; color: #cbd5e1; max-width: 280px; line-height: 1.45; max-height: 80px; overflow-y: auto;">
-            ${escapeHtml(r.review_text || '(Tidak ada teks ulasan)')}
-          </div>
-        </td>
-        <td>${statusBadge}</td>
-        <td style="font-size: 0.78rem; color: var(--text-muted);">${formatDate(r.created_at)}</td>
-        <td style="text-align: center;">
-          <div style="display: flex; gap: 6px; justify-content: center;">
-            <button type="button" class="btn-table-action btn-edit-review" title="Edit Ulasan" data-id="${r.id}">✏️</button>
-            <button type="button" class="btn-table-action btn-toggle-review" title="${isVisible ? 'Sembunyikan' : 'Tampilkan'}" data-id="${r.id}">${isVisible ? '👁️' : '🙈'}</button>
-            <button type="button" class="btn-table-action btn-del-review" style="color: #f87171;" title="Hapus Ulasan" data-id="${r.id}">🗑️</button>
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
+    async function loadOrders({ silent = false, focusKey = null, savedScrollY = null } = {}) {
+      if (!silent) {
+        tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Memuat data pesanan...</td></tr>`;
+      }
 
-function openCreateReviewModal() {
-  document.getElementById('createReviewForm')?.reset();
-  const vis = document.getElementById('crIsVisible');
-  if (vis) vis.checked = true;
-  document.getElementById('createReviewModal')?.classList.add('open');
-}
+      const searchTerm = (searchInput ? searchInput.value : '').trim();
+      const needsClientFilter =
+        !isOrdersPage ||
+        searchTerm !== '' ||
+        ['FAILED', 'HOLD', 'MANUAL'].includes(state.filter);
 
-function closeCreateReviewModal() {
-  document.getElementById('createReviewModal')?.classList.remove('open');
-}
-window.openCreateReviewModal = openCreateReviewModal;
-window.closeCreateReviewModal = closeCreateReviewModal;
+      const serverStatus = ['FAILED', 'HOLD', 'MANUAL'].includes(state.filter)
+        ? ''
+        : state.filter === 'ALL'
+        ? ''
+        : state.filter;
+      const reqLimit = needsClientFilter ? (isOrdersPage ? 100 : 25) : state.perPage;
+      const reqPage = needsClientFilter ? 1 : state.page;
 
-async function submitCreateReview(e) {
-  e.preventDefault();
-  const slug = document.getElementById('crProductSlug')?.value;
-  if (!slug) {
-    alert('Pilih produk terlebih dahulu');
-    return;
-  }
+      const qs = new URLSearchParams({
+        page: String(reqPage),
+        limit: String(reqLimit),
+        status: serverStatus,
+      });
 
-  const author = (document.getElementById('crAuthorName')?.value || '').trim() || 'Pelanggan Terverifikasi';
-  const rating = parseInt(document.getElementById('crRating')?.value, 10) || 5;
-  const text = (document.getElementById('crReviewText')?.value || '').trim();
-  const isVisible = !!document.getElementById('crIsVisible')?.checked;
+      try {
+        const res = await adminFetch(`/api/admin/orders?${qs.toString()}`);
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          if (!silent) {
+            tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center;padding:2.5rem;color:#f87171;">${escapeHtml(json.error || 'Gagal memuat pesanan')}</td></tr>`;
+          }
+          return;
+        }
 
-  const btn = document.getElementById('submitCreateReviewBtn');
-  btn.disabled = true;
-  btn.textContent = 'Menyimpan...';
+        const rawList = Array.isArray(json.data) ? json.data : [];
+        state.orders = rawList;
+        state.total = Number(json.total ?? rawList.length) || rawList.length;
 
-  try {
-    const res = await adminFetch('/api/admin/reviews', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        product_slug: slug,
-        author_name: author,
-        rating: rating,
-        review_text: text,
-        is_visible: isVisible
-      })
+        const badge = document.getElementById('totalOrdersBadge');
+        if (badge) {
+          badge.textContent = `${state.total} Transaksi`;
+        }
+
+        if (needsClientFilter) {
+          const filtered = filterOrdersClientSide(rawList);
+          renderRows(isOrdersPage ? filtered : filtered.slice(0, 12), filtered.length, isOrdersPage);
+        } else {
+          renderRows(rawList, state.total, false);
+        }
+
+        if (focusKey || typeof savedScrollY === 'number') {
+          restoreScrollAndFocusRow(tbody, focusKey, savedScrollY);
+        }
+      } catch (err) {
+        if (!silent) {
+          tbody.innerHTML = `<tr><td colspan="${colCount}" style="text-align:center;padding:2.5rem;color:#f87171;">Error koneksi: ${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+    }
+
+    tbody.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-order-act]');
+      if (!btn) return;
+      executeOrderAction(btn.dataset.orderAct, btn.dataset.inv, btn);
     });
 
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Ulasan berhasil ditambahkan! ⭐');
-      closeCreateReviewModal();
-      await loadAdminReviews();
-    } else {
-      alert('Gagal menambahkan ulasan: ' + (json.error || 'Server error'));
+    if (detailContent) {
+      detailContent.addEventListener('click', (e) => {
+        const copyBtn = e.target.closest('[data-copy-val]');
+        if (copyBtn) {
+          copyToClipboard(copyBtn.dataset.copyVal);
+          return;
+        }
+        const actBtn = e.target.closest('[data-detail-act]');
+        if (actBtn) {
+          executeOrderAction(actBtn.dataset.detailAct, actBtn.dataset.inv, actBtn);
+        }
+      });
     }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Simpan Ulasan';
-  }
-}
 
-function openEditReviewModal(id) {
-  const rev = allAdminReviews.find(r => r.id === id);
-  if (!rev) return;
+    if (searchInput) {
+      let searchTimer = null;
+      searchInput.addEventListener('input', () => {
+        if (searchTimer) clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          state.page = 1;
+          loadOrders({ silent: true });
+        }, 220);
+      });
+    }
 
-  document.getElementById('erReviewId').value = rev.id;
-  document.getElementById('erProductTitle').value = rev.product_slug;
-  document.getElementById('erAuthorName').value = rev.author_name || '';
-  document.getElementById('erRating').value = String(rev.rating || 5);
-  document.getElementById('erReviewText').value = rev.review_text || '';
-  document.getElementById('erIsVisible').checked = !!rev.is_visible;
-
-  document.getElementById('editReviewModal')?.classList.add('open');
-}
-
-function closeEditReviewModal() {
-  document.getElementById('editReviewModal')?.classList.remove('open');
-}
-window.openEditReviewModal = openEditReviewModal;
-window.closeEditReviewModal = closeEditReviewModal;
-
-async function submitEditReview(e) {
-  e.preventDefault();
-  const id = parseInt(document.getElementById('erReviewId')?.value, 10);
-  if (!id) return;
-
-  const author = (document.getElementById('erAuthorName')?.value || '').trim();
-  const rating = parseInt(document.getElementById('erRating')?.value, 10) || 5;
-  const text = (document.getElementById('erReviewText')?.value || '').trim();
-  const isVisible = !!document.getElementById('erIsVisible')?.checked;
-
-  const btn = document.getElementById('submitEditReviewBtn');
-  btn.disabled = true;
-  btn.textContent = 'Menyimpan...';
-
-  try {
-    const res = await adminFetch(`/api/admin/reviews/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        author_name: author,
-        rating: rating,
-        review_text: text,
-        is_visible: isVisible
-      })
+    filterButtons.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const current = e.currentTarget;
+        state.filter = current.dataset.orderFilter || 'ALL';
+        state.page = 1;
+        filterButtons.forEach((b) => b.classList.toggle('active', b === current));
+        loadOrders({ silent: false });
+      });
     });
 
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Ulasan berhasil diperbarui! ✏️');
-      closeEditReviewModal();
-      await loadAdminReviews();
-    } else {
-      alert('Gagal memperbarui ulasan: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Simpan Perubahan';
-  }
-}
+    const closeDetailBtn = document.getElementById('closeDetailModalBtn');
+    if (closeDetailBtn) closeDetailBtn.addEventListener('click', () => closeModal(detailModal));
 
-async function toggleReviewVisibility(id) {
-  const rev = allAdminReviews.find(r => r.id === id);
-  if (!rev) return;
-
-  const newVis = !rev.is_visible;
-  try {
-    const res = await adminFetch(`/api/admin/reviews/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        author_name: rev.author_name,
-        rating: rev.rating,
-        review_text: rev.review_text,
-        is_visible: newVis
-      })
+    ['closeManualDeliverModalBtn', 'cancelManualDeliverBtn'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => closeModal(manualModal));
     });
+    const submitMdBtn = document.getElementById('btnSubmitManualDeliver');
+    if (submitMdBtn) submitMdBtn.addEventListener('click', submitManualDeliver);
 
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      rev.is_visible = newVis;
-      showToast(newVis ? 'Ulasan ditampilkan di etalase 👁️' : 'Ulasan disembunyikan 🙈');
-      renderReviewsTable();
-      const visCount = allAdminReviews.filter(r => r.is_visible).length;
-      const cntVisEl = document.getElementById('cntVisibleReviews');
-      if (cntVisEl) cntVisEl.textContent = visCount;
-    } else {
-      alert('Gagal mengubah status visibilitas: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  }
-}
-
-async function deleteReview(id) {
-  if (!confirm(`Hapus ulasan #${id} secara permanen? Tindakan ini tidak dapat dibatalkan.`)) return;
-
-  try {
-    const res = await adminFetch(`/api/admin/reviews/${id}`, {
-      method: 'DELETE'
-    });
-
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Ulasan berhasil dihapus 🗑️');
-      await loadAdminReviews();
-    } else {
-      alert('Gagal menghapus ulasan: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan: ' + err.message);
-  }
-}
-
-function setupReviewsPageUI() {
-  // Sub-tabs switching
-  const tabBtnEtalase = document.getElementById('tabBtnEtalase');
-  const tabBtnReviews = document.getElementById('tabBtnReviews');
-  const secEtalase = document.getElementById('sectionEtalase');
-  const secReviews = document.getElementById('sectionReviews');
-
-  tabBtnEtalase?.addEventListener('click', () => {
-    tabBtnEtalase.classList.add('active');
-    tabBtnReviews?.classList.remove('active');
-    if (secEtalase) secEtalase.style.display = 'block';
-    if (secReviews) secReviews.style.display = 'none';
-  });
-
-  tabBtnReviews?.addEventListener('click', () => {
-    tabBtnReviews.classList.add('active');
-    tabBtnEtalase?.classList.remove('active');
-    if (secReviews) secReviews.style.display = 'block';
-    if (secEtalase) secEtalase.style.display = 'none';
-  });
-
-  // Refresh button
-  document.getElementById('btnRefreshReviewsPage')?.addEventListener('click', () => {
-    loadEtalaseProducts();
-    loadAdminReviews();
-    showToast('Data ulasan & etalase diperbarui 🔄');
-  });
-
-  // Event Delegation for Etalase Save Button
-  document.getElementById('etalaseTableBody')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('.btn-save-etalase');
-    if (!btn) return;
-    const slug = btn.dataset.slug;
-    const row = btn.closest('tr');
-    saveProductEtalaseStats(slug, row, btn);
-  });
-
-  // Event Delegation for Reviews Action Buttons (Edit, Toggle, Delete)
-  document.getElementById('reviewsTableBody')?.addEventListener('click', (e) => {
-    const btnEdit = e.target.closest('.btn-edit-review');
-    if (btnEdit) {
-      openEditReviewModal(parseInt(btnEdit.dataset.id, 10));
-      return;
-    }
-    const btnToggle = e.target.closest('.btn-toggle-review');
-    if (btnToggle) {
-      toggleReviewVisibility(parseInt(btnToggle.dataset.id, 10));
-      return;
-    }
-    const btnDel = e.target.closest('.btn-del-review');
-    if (btnDel) {
-      deleteReview(parseInt(btnDel.dataset.id, 10));
-      return;
-    }
-  });
-
-  // Search etalase
-  document.getElementById('searchEtalaseInput')?.addEventListener('input', applyEtalaseFilter);
-
-  // Search & Filter reviews
-  document.getElementById('searchReviewInput')?.addEventListener('input', applyReviewFilter);
-  document.getElementById('filterReviewProductSelect')?.addEventListener('change', applyReviewFilter);
-
-  // Create review modal
-  document.getElementById('btnOpenCreateReviewModal')?.addEventListener('click', openCreateReviewModal);
-  document.getElementById('closeCreateReviewBtn')?.addEventListener('click', closeCreateReviewModal);
-  document.getElementById('cancelCreateReviewBtn')?.addEventListener('click', closeCreateReviewModal);
-  document.getElementById('createReviewForm')?.addEventListener('submit', submitCreateReview);
-
-  // Edit review modal
-  document.getElementById('closeEditReviewBtn')?.addEventListener('click', closeEditReviewModal);
-  document.getElementById('cancelEditReviewBtn')?.addEventListener('click', closeEditReviewModal);
-  document.getElementById('editReviewForm')?.addEventListener('submit', submitEditReview);
-
-  // Backdrop clicks
-  document.getElementById('createReviewModal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'createReviewModal') closeCreateReviewModal();
-  });
-  document.getElementById('editReviewModal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'editReviewModal') closeEditReviewModal();
-  });
-}
-
-// -------------------------------------------------------------
-// 11. MULTILINGUAL TRANSLATIONS MANAGEMENT LOGIC
-// -------------------------------------------------------------
-let allTranslations = [];
-let currentTransFilter = 'ALL';
-
-async function loadTranslations() {
-  const tbody = document.getElementById('translationsTableBody');
-  if (tbody) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: var(--text-muted);">Memuat data terjemahan produk...</td></tr>`;
-  }
-
-  try {
-    const res = await adminFetch('/api/admin/translations');
-    if (!res) return;
-
-    const json = await res.json();
-    if (json.success && Array.isArray(json.data)) {
-      allTranslations = json.data;
-      updateTranslationCounters();
-      renderTranslationsTable();
-    } else {
-      throw new Error(json.error || 'Respon API tidak valid');
-    }
-  } catch (err) {
-    console.error('Failed to load translations:', err);
-    if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 2rem; color: #f87171;">✕ ${escapeHtml(err.message || 'Gagal memuat data')}</td></tr>`;
-    }
-  }
-}
-
-function updateTranslationCounters() {
-  const total = allTranslations.length;
-  const translated = allTranslations.filter(t => t.is_translated).length;
-  const pending = total - translated;
-
-  const elTotal = document.getElementById('cntTotalProds');
-  if (elTotal) elTotal.textContent = total;
-  const elTrans = document.getElementById('cntTranslatedProds');
-  if (elTrans) elTrans.textContent = translated;
-  const elPending = document.getElementById('cntPendingProds');
-  if (elPending) elPending.textContent = pending;
-}
-
-function renderTranslationsTable() {
-  const tbody = document.getElementById('translationsTableBody');
-  if (!tbody) return;
-
-  const q = (document.getElementById('searchTransInput')?.value || '').toLowerCase().trim();
-
-  const filtered = allTranslations.filter(t => {
-    if (currentTransFilter === 'TRANSLATED' && !t.is_translated) return false;
-    if (currentTransFilter === 'PENDING' && t.is_translated) return false;
-
-    if (q) {
-      const matchName = (t.name_id || '').toLowerCase().includes(q) || (t.name_en || '').toLowerCase().includes(q);
-      const matchSlug = (t.slug || '').toLowerCase().includes(q);
-      const matchType = (t.type_id || '').toLowerCase().includes(q);
-      return matchName || matchSlug || matchType;
-    }
+    registerPageRefresh(() => loadOrders({ silent: true }));
+    loadOrders({ silent: false });
     return true;
-  });
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="6" style="text-align: center; padding: 2.5rem; color: var(--text-muted);">
-          Tidak ada data produk yang cocok dengan pencarian / filter ini.
-        </td>
-      </tr>
-    `;
-    return;
   }
 
-  tbody.innerHTML = filtered.map((t, idx) => {
-    const badge = t.is_translated
-      ? `<span class="trans-status-badge badge-trans-yes">✓ Sudah di-set (EN)</span>`
-      : `<span class="trans-status-badge badge-trans-no">⚠️ Belum di-set</span>`;
+  // =========================================================================
+  // 7. REVIEWS & ETALASE CONTROLLER (reviews.html)
+  // =========================================================================
 
-    const enPreview = (t.name_en && t.name_en.trim())
-      ? `<span style="color: #cbd5e1; font-weight: 500;">${escapeHtml(t.name_en)}</span>`
-      : `<span style="color: #94a3b8; font-size: 0.8rem; font-style: italic;">Belum di-set (Pakai Teks Indo)</span>`;
+  function initReviewsAndEtalaseController() {
+    const wrap = document.getElementById('reviewsPageWrap');
+    if (!wrap) return false;
 
-    let sourceBadge = `<span style="font-size: 0.7rem; padding: 1px 5px; border-radius: 4px; background: rgba(168,85,247,0.15); color: #c084fc; margin-left: 6px;">DC</span>`;
-    if (t.source === 'LOCAL') {
-      sourceBadge = `<span style="font-size: 0.7rem; padding: 1px 5px; border-radius: 4px; background: rgba(59,130,246,0.15); color: #60a5fa; margin-left: 6px;">Lokal</span>`;
-    } else if (t.source === 'SILVEX') {
-      sourceBadge = `<span style="font-size: 0.7rem; padding: 1px 5px; border-radius: 4px; background: rgba(16,185,129,0.15); color: #34d399; margin-left: 6px;">Silvex</span>`;
-    }
+    const tabEtalaseBtn = document.getElementById('tabBtnEtalase');
+    const tabReviewsBtn = document.getElementById('tabBtnReviews');
+    const sectionEtalase = document.getElementById('sectionEtalase');
+    const sectionReviews = document.getElementById('sectionReviews');
 
-    return `
-      <tr>
-        <td style="color: var(--text-muted); font-size: 0.85rem;">${idx + 1}</td>
-        <td>
-          <div style="font-weight: 600; color: #fff; display: flex; align-items: center;">
-            <span>${escapeHtml(t.name_id)}</span>
-            ${sourceBadge}
-          </div>
-          <div style="font-size: 0.78rem; color: var(--text-muted); font-family: monospace;">slug: ${escapeHtml(t.slug)}</div>
-        </td>
-        <td style="font-size: 0.88rem; color: var(--text-muted);">${escapeHtml(t.type_id || 'Digital License')}</td>
-        <td>${badge}</td>
-        <td>${enPreview}</td>
-        <td style="text-align: right;">
-          <button type="button" class="btn-nav" style="padding: 0.35rem 0.75rem; font-size: 0.82rem; border-color: rgba(99,102,241,0.4); color: #a5b4fc;" onclick="openTransModal('${escapeHtml(t.slug)}')">
-            ✏️ Edit EN
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
+    const etalaseTbody = document.getElementById('etalaseTableBody');
+    const etalaseSearch = document.getElementById('searchEtalaseInput');
+    const etalasePagination = document.getElementById('etalasePagination');
 
-function openTransModal(slug) {
-  const item = allTranslations.find(t => t.slug === slug);
-  if (!item) return;
+    const reviewsTbody = document.getElementById('reviewsTableBody');
+    const reviewSearch = document.getElementById('searchReviewInput');
+    const reviewProdFilter = document.getElementById('filterReviewProductSelect');
+    const reviewsPagination = document.getElementById('reviewsPagination');
 
-  const slugInput = document.getElementById('transProductSlug');
-  if (slugInput) slugInput.value = item.slug;
+    const createModal = document.getElementById('createReviewModal');
+    const editModal = document.getElementById('editReviewModal');
 
-  const badgeEl = document.getElementById('modalProductSlugBadge');
-  if (badgeEl) badgeEl.textContent = 'slug: ' + item.slug + ' (' + item.source + ')';
-
-  // Original ID
-  const elOrigName = document.getElementById('origNameID');
-  if (elOrigName) elOrigName.value = item.name_id || '';
-  const elOrigType = document.getElementById('origTypeID');
-  if (elOrigType) elOrigType.value = item.type_id || '';
-  const elOrigReg = document.getElementById('origRegionID');
-  if (elOrigReg) elOrigReg.value = item.region_id || '';
-  const elOrigWar = document.getElementById('origWarrantyID');
-  if (elOrigWar) elOrigWar.value = item.warranty_id || '';
-  const elOrigDesc = document.getElementById('origDescID');
-  if (elOrigDesc) elOrigDesc.value = item.description_id || '';
-  const elOrigTerms = document.getElementById('origTermsID');
-  if (elOrigTerms) elOrigTerms.value = item.terms_id || '';
-
-  // English Fields
-  const elTransName = document.getElementById('transNameEN');
-  if (elTransName) elTransName.value = item.name_en || '';
-  const elTransType = document.getElementById('transTypeEN');
-  if (elTransType) elTransType.value = item.type_en || '';
-  const elTransReg = document.getElementById('transRegionEN');
-  if (elTransReg) elTransReg.value = item.region_en || '';
-  const elTransWar = document.getElementById('transWarrantyEN');
-  if (elTransWar) elTransWar.value = item.warranty_en || '';
-  const elTransDesc = document.getElementById('transDescEN');
-  if (elTransDesc) elTransDesc.value = item.description_en || '';
-  const elTransTerms = document.getElementById('transTermsEN');
-  if (elTransTerms) elTransTerms.value = item.terms_en || '';
-
-  const modal = document.getElementById('editTransModal');
-  modal?.classList.add('open');
-  document.body.style.overflow = 'hidden';
-
-  setTimeout(() => {
-    document.getElementById('transNameEN')?.focus();
-  }, 100);
-}
-
-function closeTransModal() {
-  const modal = document.getElementById('editTransModal');
-  modal?.classList.remove('open');
-  document.body.style.overflow = '';
-}
-
-async function handleAutoDraft() {
-  const btn = document.getElementById('btnAutoDraft');
-  if (!btn) return;
-  const origText = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = `<span>⏳ Menerjemahkan...</span>`;
-
-  try {
-    const payload = {
-      texts: {
-        name: document.getElementById('origNameID')?.value || '',
-        type: document.getElementById('origTypeID')?.value || '',
-        region: document.getElementById('origRegionID')?.value || '',
-        warranty: document.getElementById('origWarrantyID')?.value || '',
-        description: document.getElementById('origDescID')?.value || '',
-        terms: document.getElementById('origTermsID')?.value || '',
-      }
+    const state = {
+      etalase: [],
+      etalaseFiltered: [],
+      etalasePage: 1,
+      etalasePerPage: 25,
+      reviews: [],
+      reviewsFiltered: [],
+      reviewsPage: 1,
+      reviewsPerPage: 25,
+      activeTab: 'etalase',
     };
 
-    const res = await adminFetch('/api/admin/translations/auto-draft', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!res) return;
-
-    const json = await res.json();
-    if (json.success && json.data) {
-      if (json.data.name && document.getElementById('transNameEN')) document.getElementById('transNameEN').value = json.data.name;
-      if (json.data.type && document.getElementById('transTypeEN')) document.getElementById('transTypeEN').value = json.data.type;
-      if (json.data.region && document.getElementById('transRegionEN')) document.getElementById('transRegionEN').value = json.data.region;
-      if (json.data.warranty && document.getElementById('transWarrantyEN')) document.getElementById('transWarrantyEN').value = json.data.warranty;
-      if (json.data.description && document.getElementById('transDescEN')) document.getElementById('transDescEN').value = json.data.description;
-      if (json.data.terms && document.getElementById('transTermsEN')) document.getElementById('transTermsEN').value = json.data.terms;
-
-      showToast('✨ Draft terjemahan Bahasa Inggris berhasil digenerate!');
-    } else {
-      alert('Gagal generate draft terjemahan: ' + (json.error || 'Terjadi kesalahan'));
-    }
-  } catch (err) {
-    alert('Terjadi kesalahan jaringan saat auto-draft: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = origText;
-  }
-}
-
-async function handleSaveTranslation(e) {
-  if (e && e.preventDefault) e.preventDefault();
-  const slug = document.getElementById('transProductSlug')?.value;
-  if (!slug) return;
-
-  const btn = document.getElementById('btnSaveTranslation');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = 'Menyimpan...';
-  }
-
-  const payload = {
-    name_en: (document.getElementById('transNameEN')?.value || '').trim(),
-    type_en: (document.getElementById('transTypeEN')?.value || '').trim(),
-    region_en: (document.getElementById('transRegionEN')?.value || '').trim(),
-    warranty_en: (document.getElementById('transWarrantyEN')?.value || '').trim(),
-    description_en: (document.getElementById('transDescEN')?.value || '').trim(),
-    terms_en: (document.getElementById('transTermsEN')?.value || '').trim()
-  };
-
-  try {
-    const res = await adminFetch('/api/admin/translations/' + encodeURIComponent(slug), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!res) return;
-
-    const json = await res.json();
-    if (json.success) {
-      closeTransModal();
-      await loadTranslations();
-      showToast('✅ Terjemahan bahasa Inggris untuk "' + slug + '" berhasil disimpan!');
-    } else {
-      alert('✕ Gagal menyimpan terjemahan: ' + (json.error || 'Terjadi kesalahan'));
-    }
-  } catch (err) {
-    alert('✕ Kesalahan jaringan: ' + err.message);
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = '💾 Simpan Terjemahan';
-    }
-  }
-}
-
-function setupTranslationsUI() {
-  document.getElementById('btnRefreshTranslations')?.addEventListener('click', () => {
-    loadTranslations();
-    showToast('Data terjemahan diperbarui 🔄');
-  });
-
-  document.getElementById('searchTransInput')?.addEventListener('input', renderTranslationsTable);
-
-  document.querySelectorAll('#transFilterGroup button').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#transFilterGroup button').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      currentTransFilter = btn.getAttribute('data-tfilter') || 'ALL';
-      renderTranslationsTable();
-    });
-  });
-
-  // Modal events
-  document.getElementById('btnCloseEditTransModal')?.addEventListener('click', closeTransModal);
-  document.getElementById('btnCancelTransModal')?.addEventListener('click', closeTransModal);
-  document.getElementById('editTransModal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'editTransModal') closeTransModal();
-  });
-
-  // Form submit
-  document.getElementById('transForm')?.addEventListener('submit', handleSaveTranslation);
-
-  // Auto Draft button
-  document.getElementById('btnAutoDraft')?.addEventListener('click', handleAutoDraft);
-}
-
-// Expose modal handlers to global scope for HTML onclick attributes
-window.openTransModal = openTransModal;
-window.closeTransModal = closeTransModal;
-
-// -------------------------------------------------------------
-// 14. SILVEX AI PRODUCT MANAGEMENT & LOGO PRESETS
-// -------------------------------------------------------------
-let allSilvexProducts = [];
-let filteredSilvexProducts = [];
-let currentSilvexFilter = 'ALL';
-let currentEditingSilvexSlug = null;
-
-const PRESET_AI_LOGOS = [
-  { name: 'ChatGPT', url: 'https://api.iconify.design/simple-icons:openai.svg?color=%2310a37f' },
-  { name: 'Claude', url: 'https://api.iconify.design/simple-icons:anthropic.svg?color=%23d97706' },
-  { name: 'Midjourney', url: 'https://api.iconify.design/simple-icons:midjourney.svg?color=%23ffffff' },
-  { name: 'Canva', url: 'https://api.iconify.design/simple-icons:canva.svg?color=%2300c4cc' },
-  { name: 'Cursor', url: 'https://api.iconify.design/simple-icons:cursor.svg?color=%2338bdf8' },
-  { name: 'Perplexity', url: 'https://api.iconify.design/simple-icons:perplexity.svg?color=%2320b2aa' },
-  { name: 'Gemini', url: 'https://api.iconify.design/simple-icons:googlegemini.svg?color=%234285f4' },
-  { name: 'Copilot', url: 'https://api.iconify.design/simple-icons:githubcopilot.svg?color=%23ffffff' },
-  { name: 'ElevenLabs', url: 'https://api.iconify.design/simple-icons:elevenlabs.svg?color=%23ffffff' },
-  { name: 'Suno AI', url: 'https://api.iconify.design/simple-icons:suno.svg?color=%23f43f5e' },
-  { name: 'Runway', url: 'https://api.iconify.design/simple-icons:runway.svg?color=%236366f1' },
-  { name: 'DeepL', url: 'https://api.iconify.design/simple-icons:deepl.svg?color=%230f2b46' },
-  { name: 'Grammarly', url: 'https://api.iconify.design/simple-icons:grammarly.svg?color=%2315c39a' },
-  { name: 'CapCut', url: 'https://api.iconify.design/simple-icons:capcut.svg?color=%23ffffff' },
-  { name: 'Netflix', url: 'https://api.iconify.design/simple-icons:netflix.svg?color=%23e50914' },
-  { name: 'Spotify', url: 'https://api.iconify.design/simple-icons:spotify.svg?color=%231ed760' },
-  { name: 'YouTube', url: 'https://api.iconify.design/simple-icons:youtube.svg?color=%23ff0000' }
-];
-
-async function loadSilvexProducts() {
-  const tbody = document.getElementById('adminSilvexTableBody');
-  if (!tbody) return;
-
-  tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: var(--text-muted);">Memuat katalog produk Silvex AI...</td></tr>`;
-
-  try {
-    const res = await adminFetch('/api/admin/silvex/products');
-    if (!res) return;
-    const json = await res.json();
-    if (!json.success || !json.data) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: #f87171;">Gagal memuat produk Silvex: ${escapeHtml(json.error || 'Server error')}</td></tr>`;
-      return;
-    }
-
-    allSilvexProducts = json.data;
-    updateSilvexCounters();
-    applySilvexFilter();
-
-    // Fetch balance for Silvex card
-    adminFetch('/api/admin/silvex/check').then(async (cRes) => {
-      if (!cRes) return;
-      const cJson = await cRes.json();
-      if (cJson.success && cJson.data && cJson.data.success) {
-        const bal = cJson.data.balance || 0;
-        const balEl = document.getElementById('cntSilvexBalance');
-        if (balEl) balEl.textContent = `$${bal.toFixed(2)}`;
-      }
-    }).catch(() => {});
-
-  } catch (err) {
-    console.error('Failed to load Silvex products:', err);
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: #f87171;">Error: ${escapeHtml(err.message)}</td></tr>`;
-  }
-}
-
-function updateSilvexCounters() {
-  const total = allSilvexProducts.length;
-  const active = allSilvexProducts.filter(p => p.is_active).length;
-  const hidden = total - active;
-
-  if (document.getElementById('cntTotalSilvex')) document.getElementById('cntTotalSilvex').textContent = total;
-  if (document.getElementById('cntActiveSilvex')) document.getElementById('cntActiveSilvex').textContent = active;
-  if (document.getElementById('cntHiddenSilvex')) document.getElementById('cntHiddenSilvex').textContent = hidden;
-  if (document.getElementById('totalSilvexBadge')) document.getElementById('totalSilvexBadge').textContent = `● ${active} Aktif dari ${total} Produk Silvex`;
-}
-
-function applySilvexFilter() {
-  const search = (document.getElementById('searchSilvexInput')?.value || '').trim().toLowerCase();
-
-  filteredSilvexProducts = allSilvexProducts.filter(p => {
-    const match = (p.name || '').toLowerCase().includes(search) ||
-                  (p.original_name || '').toLowerCase().includes(search) ||
-                  (p.slug || '').toLowerCase().includes(search) ||
-                  (p.type || '').toLowerCase().includes(search);
-    if (!match) return false;
-
-    if (currentSilvexFilter === 'ALL') return true;
-    if (currentSilvexFilter === 'ACTIVE') return p.is_active;
-    if (currentSilvexFilter === 'HIDDEN') return !p.is_active;
-    if (currentSilvexFilter === 'CUSTOM') return p.is_customized;
-    return true;
-  });
-
-  renderSilvexProductsTable();
-}
-
-function renderSilvexProductsTable() {
-  const tbody = document.getElementById('adminSilvexTableBody');
-  if (!tbody) return;
-
-  if (filteredSilvexProducts.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2.5rem; color: var(--text-muted);">Tidak ada produk Silvex yang cocok dengan filter.</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = filteredSilvexProducts.map(p => {
-    const isCustomPrice = p.custom_price_idr > 0;
-    const isCustomTitle = !!p.custom_name;
-    const logoSrc = p.custom_logo || p.logo || '/logo/digimest_petak.png';
-
-    return `
-      <tr>
-        <td>
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <img src="${logoSrc}" alt="" style="width: 38px; height: 38px; border-radius: 8px; object-fit: contain; background: #0f172a; padding: 3px; border: 1px solid var(--border-subtle);" onerror="this.src='/logo/digimest_petak.png'">
-            <div>
-              <div style="font-weight: 700; color: #fff;">${escapeHtml(p.name)}</div>
-              ${isCustomTitle ? `<div style="font-size: 0.72rem; color: var(--text-muted);">Asli: ${escapeHtml(p.original_name)}</div>` : ''}
-              <div style="font-size: 0.72rem; color: #38bdf8; font-family: var(--font-mono);">${escapeHtml(p.slug)}</div>
-            </div>
-          </div>
-        </td>
-        <td>
-          <div style="font-weight: 600;">${p.stock} pcs ${p.custom_stock !== undefined && p.custom_stock >= 0 ? '<span class="badge-custom" style="font-size: 0.65rem; padding: 1px 6px; margin-left: 4px;">Kustom</span>' : ''}</div>
-          <div style="font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(p.region || 'Global')} • ${escapeHtml(p.warranty || '-')}</div>
-        </td>
-        <td>
-          <div style="font-family: var(--font-mono); color: #fbbf24; font-weight: 700;">$${(p.original_price_usd || 0).toFixed(2)}</div>
-          <div style="font-size: 0.72rem; color: #94a3b8;">(Modal: ${formatIDR(p.modal_idr)})</div>
-          ${p.surge_percent > 0 ? `<div style="font-size: 0.7rem; color: #f59e0b; font-weight: 600;">+${p.surge_percent.toFixed(1)}% naik</div>` : ''}
-        </td>
-        <td>
-          <div style="font-weight: 700; color: #fff; font-family: var(--font-mono);">${formatIDR(p.reference_price_idr)}</div>
-          <div style="font-size: 0.72rem; color: var(--text-muted);">
-            ${isCustomPrice ? '<span class="badge-custom">Kustom</span>' : '<span class="badge-auto">Formula Env</span>'}
-          </div>
-        </td>
-        <td>
-          ${p.has_promo ? `
-            <div style="font-weight: 700; color: #fbbf24; font-family: var(--font-mono);">${formatIDR(p.promo_price_idr)}</div>
-            <div style="font-size: 0.72rem;"><span class="badge-discount-mini">-${p.discount_percent}% OFF</span></div>
-          ` : `
-            <span style="color: var(--text-muted); font-size: 0.85rem;">-</span>
-          `}
-        </td>
-        <td>
-          ${p.is_auto_suspended 
-            ? `<span class="status-pill failed" style="background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid rgba(239,68,68,0.4);" title="Modal upstream melonjak melebihi ambang batas.">⚠️ Disuspend (+${p.surge_percent.toFixed(0)}%)</span>` 
-            : (!p.is_active 
-                ? '<span class="status-pill failed">● Tersembunyi</span>' 
-                : (p.is_force_out_of_stock
-                    ? '<span class="status-pill warning" style="background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.35);" title="Produk dipaksa habis secara manual oleh admin.">⚡ Paksa Habis</span>'
-                    : (p.stock <= 0
-                        ? '<span class="status-pill" style="background: rgba(148,163,184,0.12); color: #94a3b8; border: 1px solid rgba(148,163,184,0.25);" title="Stok asli dari Silvex AI kosong.">● Habis (Silvex)</span>'
-                        : '<span class="status-pill paid">● Aktif</span>')))}
-        </td>
-        <td style="text-align: right;">
-          <button class="btn-action-mini" onclick="openEditSilvexModal('${escapeHtml(p.slug)}')">
-            ✏️ Edit
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-function renderSilvexLogoPresets() {
-  const container = document.getElementById('silvexLogoPresetButtons');
-  if (!container) return;
-
-  container.innerHTML = PRESET_AI_LOGOS.map(p => `
-    <button type="button" class="btn-nav silvex-preset-btn" data-url="${escapeHtml(p.url)}" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.74rem; padding: 4px 8px; border-radius: 6px; cursor: pointer; background: rgba(255,255,255,0.04); border: 1px solid var(--border-subtle);">
-      <img src="${escapeHtml(p.url)}" alt="" style="width: 14px; height: 14px; object-fit: contain;">
-      <span>${escapeHtml(p.name)}</span>
-    </button>
-  `).join('');
-
-  container.querySelectorAll('.silvex-preset-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const url = btn.getAttribute('data-url');
-      const input = document.getElementById('edSilvexCustomLogo');
-      const preview = document.getElementById('edSilvexLogoPreview');
-      if (input) input.value = url;
-      if (preview) preview.src = url;
-      showToast(`Preset icon "${btn.textContent.trim()}" dipilih ✨`);
-    });
-  });
-}
-
-function openEditSilvexModal(slug) {
-  const p = allSilvexProducts.find(item => item.slug === slug);
-  if (!p) return;
-
-  currentEditingSilvexSlug = slug;
-
-  const currentLogo = p.custom_logo || p.logo || '/logo/digimest_petak.png';
-  document.getElementById('edSilvexLogoPreview').src = currentLogo;
-  document.getElementById('edSilvexOriginalName').textContent = p.original_name;
-  document.getElementById('edSilvexSlug').textContent = p.slug;
-  document.getElementById('edSilvexUSD').textContent = `$${(p.original_price_usd || 0).toFixed(2)}`;
-  document.getElementById('edSilvexModalIDR').textContent = `Modal: ${formatIDR(p.modal_idr)}`;
-  document.getElementById('edSilvexEnvPrice').textContent = formatIDR(p.env_price_idr);
-
-  document.getElementById('edSilvexIsActive').checked = p.is_active;
-  const forceOutEl = document.getElementById('edSilvexIsForceOutOfStock');
-  if (forceOutEl) forceOutEl.checked = !!p.is_force_out_of_stock;
-
-  // Custom Logo
-  const edLogo = document.getElementById('edSilvexCustomLogo');
-  if (edLogo) edLogo.value = p.custom_logo || '';
-
-  document.getElementById('edSilvexCustomName').value = p.custom_name || '';
-
-  // Custom Type
-  const edType = document.getElementById('edSilvexCustomType');
-  if (edType) edType.value = p.custom_type || '';
-  const defTypeEl = document.getElementById('edSilvexDefaultTypeNotice');
-  if (defTypeEl) defTypeEl.textContent = p.original_type || p.type || 'AI Account';
-
-  // Custom Region
-  const edReg = document.getElementById('edSilvexCustomRegion');
-  if (edReg) edReg.value = p.custom_region || '';
-  const defRegEl = document.getElementById('edSilvexDefaultRegionNotice');
-  if (defRegEl) defRegEl.textContent = p.original_region || p.region || 'Global';
-
-  // Custom Warranty
-  const edWar = document.getElementById('edSilvexCustomWarranty');
-  if (edWar) edWar.value = p.custom_warranty || '';
-  const defWarEl = document.getElementById('edSilvexDefaultWarrantyNotice');
-  if (defWarEl) defWarEl.textContent = p.original_warranty || p.warranty || 'Garansi Toko';
-
-  // Custom Stock
-  const edStock = document.getElementById('edSilvexCustomStock');
-  if (edStock) edStock.value = (p.custom_stock !== undefined && p.custom_stock >= 0) ? p.custom_stock : '';
-  const defStockEl = document.getElementById('edSilvexDefaultStockNotice');
-  if (defStockEl) defStockEl.textContent = `${p.original_stock !== undefined ? p.original_stock : p.stock} Stok`;
-
-  // Pre-fill Reference Price
-  const refPrice = p.reference_price_idr || p.calculated_price_idr;
-  document.getElementById('edSilvexCustomPrice').value = refPrice;
-  document.getElementById('edSilvexMinPriceNotice').textContent = formatIDR(p.env_price_idr);
-
-  // Pre-fill Promo Price
-  document.getElementById('edSilvexPromoPrice').value = p.promo_price_idr > 0 ? p.promo_price_idr : '';
-  document.getElementById('edSilvexMinPromoNotice').textContent = formatIDR(p.modal_idr);
-
-  document.getElementById('edSilvexCustomDesc').value = p.custom_description || '';
-  document.getElementById('edSilvexCustomTerms').value = p.custom_terms || (p.terms || 'Membeli berarti setuju');
-
-  document.getElementById('editSilvexModal')?.classList.add('open');
-}
-
-function closeEditSilvexModal() {
-  document.getElementById('editSilvexModal')?.classList.remove('open');
-  currentEditingSilvexSlug = null;
-}
-
-async function saveSilvexProductOverride() {
-  if (!currentEditingSilvexSlug) return;
-  const p = allSilvexProducts.find(item => item.slug === currentEditingSilvexSlug);
-  if (!p) return;
-
-  const customPrice = parseInt(document.getElementById('edSilvexCustomPrice').value, 10) || 0;
-  const promoPrice = parseInt(document.getElementById('edSilvexPromoPrice').value, 10) || 0;
-
-  if (customPrice > 0 && customPrice < p.env_price_idr) {
-    alert(`Harga acuan (${formatIDR(customPrice)}) tidak boleh lebih rendah dari harga default sistem (${formatIDR(p.env_price_idr)})`);
-    return;
-  }
-
-  if (promoPrice > 0) {
-    if (promoPrice < p.modal_idr) {
-      alert(`Harga promo (${formatIDR(promoPrice)}) tidak boleh lebih rendah dari modal toko (${formatIDR(p.modal_idr)})`);
-      return;
-    }
-    const effectiveRef = customPrice > 0 ? customPrice : p.env_price_idr;
-    if (promoPrice >= effectiveRef) {
-      alert(`Harga promo (${formatIDR(promoPrice)}) harus lebih murah dari harga acuan (${formatIDR(effectiveRef)})`);
-      return;
-    }
-  }
-
-  const customStockVal = document.getElementById('edSilvexCustomStock') ? document.getElementById('edSilvexCustomStock').value.trim() : '';
-  let customStock = -1;
-  if (customStockVal !== '') {
-    const parsedStock = parseInt(customStockVal, 10);
-    if (!isNaN(parsedStock) && parsedStock >= 0) {
-      customStock = parsedStock;
-    }
-  }
-
-  const btn = document.getElementById('btnSaveSilvexProduct');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = 'Menyimpan...';
-  }
-
-  const body = {
-    is_active: document.getElementById('edSilvexIsActive').checked,
-    is_force_out_of_stock: document.getElementById('edSilvexIsForceOutOfStock') ? document.getElementById('edSilvexIsForceOutOfStock').checked : false,
-    custom_logo: (document.getElementById('edSilvexCustomLogo')?.value || '').trim(),
-    custom_name: (document.getElementById('edSilvexCustomName').value || '').trim(),
-    custom_type: (document.getElementById('edSilvexCustomType')?.value || '').trim(),
-    custom_region: (document.getElementById('edSilvexCustomRegion')?.value || '').trim(),
-    custom_warranty: (document.getElementById('edSilvexCustomWarranty')?.value || '').trim(),
-    custom_stock: customStock,
-    custom_price_idr: customPrice,
-    promo_price_idr: promoPrice,
-    custom_description: (document.getElementById('edSilvexCustomDesc').value || '').trim(),
-    custom_terms: (document.getElementById('edSilvexCustomTerms').value || '').trim()
-  };
-
-  try {
-    const res = await adminFetch(`/api/admin/products/${encodeURIComponent(currentEditingSilvexSlug)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Kustomisasi produk Silvex AI berhasil disimpan! ✨');
-      closeEditSilvexModal();
-      await loadSilvexProducts();
-    } else {
-      alert('Gagal menyimpan: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Error: ' + err.message);
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = 'Simpan Kustomisasi';
-    }
-  }
-}
-
-async function resetSilvexProductOverride() {
-  if (!currentEditingSilvexSlug) return;
-  if (!confirm(`Reset kustomisasi produk "${currentEditingSilvexSlug}" ke pengaturan bawaan Silvex AI?`)) return;
-
-  const btn = document.getElementById('btnResetSilvexProduct');
-  if (btn) btn.disabled = true;
-
-  try {
-    const res = await adminFetch(`/api/admin/products/${encodeURIComponent(currentEditingSilvexSlug)}/reset`, {
-      method: 'POST'
-    });
-    if (!res) return;
-    const json = await res.json();
-    if (json.success) {
-      showToast('Produk Silvex AI dikembalikan ke default 🔄');
-      closeEditSilvexModal();
-      await loadSilvexProducts();
-    } else {
-      alert('Gagal mereset: ' + (json.error || 'Server error'));
-    }
-  } catch (err) {
-    alert('Error: ' + err.message);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-function setupSilvexUI() {
-  renderSilvexLogoPresets();
-
-  document.querySelectorAll('[data-sfilter]').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      document.querySelectorAll('[data-sfilter]').forEach(b => b.classList.remove('active'));
-      e.target.classList.add('active');
-      currentSilvexFilter = e.target.dataset.sfilter;
-      applySilvexFilter();
-    });
-  });
-
-  document.getElementById('searchSilvexInput')?.addEventListener('input', applySilvexFilter);
-
-  // Logo live preview & clear button
-  const logoInput = document.getElementById('edSilvexCustomLogo');
-  const previewImg = document.getElementById('edSilvexLogoPreview');
-  logoInput?.addEventListener('input', (e) => {
-    const val = e.target.value.trim();
-    if (previewImg) previewImg.src = val || '/logo/digimest_petak.png';
-  });
-
-  document.getElementById('btnClearSilvexLogo')?.addEventListener('click', () => {
-    if (logoInput) logoInput.value = '';
-    if (previewImg) {
-      const p = allSilvexProducts.find(item => item.slug === currentEditingSilvexSlug);
-      previewImg.src = p?.logo || '/logo/digimest_petak.png';
-    }
-    showToast('Logo kustom dibersihkan, menggunakan deteksi otomatis');
-  });
-
-  // Modal events
-  document.getElementById('closeSilvexModalBtn')?.addEventListener('click', closeEditSilvexModal);
-  document.getElementById('btnCancelSilvexEdit')?.addEventListener('click', closeEditSilvexModal);
-  document.getElementById('btnSaveSilvexProduct')?.addEventListener('click', saveSilvexProductOverride);
-  document.getElementById('btnResetSilvexProduct')?.addEventListener('click', resetSilvexProductOverride);
-}
-
-// Expose Silvex modal handlers to window for onclick attributes
-window.openEditSilvexModal = openEditSilvexModal;
-window.closeEditSilvexModal = closeEditSilvexModal;
-
-// ==========================================================================
-// STORE ANNOUNCEMENT ADMIN CONTROLLER
-// ==========================================================================
-let currentAnnouncementData = null;
-
-async function initAnnouncementPage() {
-  const titleInputID = document.getElementById('announcementTitleID');
-  if (!titleInputID) return; // Not on announcement page
-
-  await loadAnnouncementData();
-  setupAnnouncementEvents();
-}
-
-async function loadAnnouncementData() {
-  try {
-    const res = await adminFetch('/api/admin/announcement');
-    if (!res) return;
-    const json = await res.json();
-    if (!json.success || !json.data) return;
-
-    currentAnnouncementData = json.data;
-    populateAnnouncementForm(currentAnnouncementData);
-  } catch (err) {
-    showToast('Gagal memuat data pengumuman: ' + err.message);
-  }
-}
-
-function updateAnnouncementStatusUI(isActive) {
-  const headerWrap = document.getElementById('statusHeaderWrap');
-  const badgePill = document.getElementById('statusBadgePill');
-  const descText = document.getElementById('statusDescText');
-
-  if (isActive) {
-    if (headerWrap) {
-      headerWrap.classList.remove('is-inactive');
-      headerWrap.classList.add('is-active');
-    }
-    if (badgePill) {
-      badgePill.className = 'status-badge-pill active';
-      badgePill.textContent = '● AKTIF (Toko Menampilkan Popup)';
-    }
-    if (descText) {
-      descText.textContent = 'Pengumuman saat ini AKTIF dan akan ditampilkan ke pengunjung saat membuka halaman utama toko.';
-    }
-  } else {
-    if (headerWrap) {
-      headerWrap.classList.remove('is-active');
-      headerWrap.classList.add('is-inactive');
-    }
-    if (badgePill) {
-      badgePill.className = 'status-badge-pill inactive';
-      badgePill.textContent = '○ NONAKTIF (Popup Disembunyikan)';
-    }
-    if (descText) {
-      descText.textContent = 'Saat ini popup pengumuman disembunyikan dan tidak akan muncul di toko.';
-    }
-  }
-}
-
-function populateAnnouncementForm(ann) {
-  const isActiveToggle = document.getElementById('announcementIsActive');
-  const bannerUrlInput = document.getElementById('announcementBannerUrl');
-  const bannerPreview = document.getElementById('announcementBannerPreview');
-  const titleID = document.getElementById('announcementTitleID');
-  const titleEN = document.getElementById('announcementTitleEN');
-  const contentID = document.getElementById('announcementContentID');
-  const contentEN = document.getElementById('announcementContentEN');
-  const actionTextID = document.getElementById('announcementActionTextID');
-  const actionTextEN = document.getElementById('announcementActionTextEN');
-  const actionUrl = document.getElementById('announcementActionUrl');
-  const lastUpdatedEl = document.getElementById('announcementLastUpdatedText');
-
-  const isActive = !!ann.is_active;
-  if (isActiveToggle) isActiveToggle.checked = isActive;
-  updateAnnouncementStatusUI(isActive);
-
-  const banner = ann.banner_url || '/logo/gambar/alert.png';
-  if (bannerUrlInput) bannerUrlInput.value = banner;
-  if (bannerPreview) bannerPreview.src = banner;
-
-  // Sync preset chip active state
-  document.querySelectorAll('.preset-chip').forEach(chip => {
-    chip.classList.toggle('active', chip.dataset.url === banner);
-  });
-
-  if (titleID) titleID.value = ann.title || '';
-  if (titleEN) titleEN.value = ann.title_en || '';
-  if (contentID) contentID.value = ann.content || '';
-  if (contentEN) contentEN.value = ann.content_en || '';
-  if (actionTextID) actionTextID.value = ann.action_text || '';
-  if (actionTextEN) actionTextEN.value = ann.action_text_en || '';
-  if (actionUrl) actionUrl.value = ann.action_url || '';
-
-  // Auto expand English section if it has data
-  if (ann.title_en || ann.content_en) {
-    const enContent = document.getElementById('englishAccordionContent');
-    const arrow = document.getElementById('accordionArrow');
-    if (enContent) enContent.classList.add('open');
-    if (arrow) arrow.textContent = '▲ Klik untuk Tutup';
-  }
-
-  if (lastUpdatedEl) {
-    if (ann.updated_at) {
-      const d = new Date(ann.updated_at * 1000);
-      lastUpdatedEl.textContent = '🕒 Terakhir Diperbarui: ' + d.toLocaleString('id-ID', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      }) + ' WIB';
-    } else {
-      lastUpdatedEl.textContent = '🕒 Belum pernah disimpan';
-    }
-  }
-}
-
-function setupAnnouncementEvents() {
-  // Status switch toggle
-  const isActiveToggle = document.getElementById('announcementIsActive');
-  isActiveToggle?.addEventListener('change', () => {
-    updateAnnouncementStatusUI(isActiveToggle.checked);
-  });
-
-  // Preset chips click
-  const bannerUrlInput = document.getElementById('announcementBannerUrl');
-  const bannerPreview = document.getElementById('announcementBannerPreview');
-  document.querySelectorAll('.preset-chip').forEach(chip => {
-    chip.addEventListener('click', () => {
-      document.querySelectorAll('.preset-chip').forEach(c => c.classList.remove('active'));
-      chip.classList.add('active');
-      const url = chip.dataset.url;
-      if (bannerUrlInput) bannerUrlInput.value = url;
-      if (bannerPreview) bannerPreview.src = url;
-    });
-  });
-
-  // Banner URL input typing
-  bannerUrlInput?.addEventListener('input', () => {
-    const val = bannerUrlInput.value.trim() || '/logo/gambar/alert.png';
-    if (bannerPreview) bannerPreview.src = val;
-    document.querySelectorAll('.preset-chip').forEach(chip => {
-      chip.classList.toggle('active', chip.dataset.url === val);
-    });
-  });
-
-  // Banner file upload
-  const fileInput = document.getElementById('announcementFileInput');
-  const uploadStatus = document.getElementById('uploadStatusText');
-  fileInput?.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
-    if (!file) return;
-
-    if (uploadStatus) {
-      uploadStatus.textContent = 'Mengupload gambar banner... ⏳';
-      uploadStatus.style.display = 'block';
-      uploadStatus.style.color = '#60a5fa';
-    }
-
-    const formData = new FormData();
-    formData.append('banner', file);
-
-    try {
-      const res = await adminFetch('/api/admin/announcement/upload', {
-        method: 'POST',
-        body: formData
+    function sortEtalaseDeterministic(list) {
+      return list.slice().sort((a, b) => {
+        const ao = Number(a.display_order) || 0;
+        const bo = Number(b.display_order) || 0;
+        if (ao > 0 && bo > 0 && ao !== bo) return ao - bo;
+        if (ao > 0 && bo === 0) return -1;
+        if (ao === 0 && bo > 0) return 1;
+        const salesDiff = (Number(b.sales_count) || 0) - (Number(a.sales_count) || 0);
+        if (salesDiff !== 0) return salesDiff;
+        const nameDiff = stableCompareText(a.name || a.slug, b.name || b.slug);
+        if (nameDiff !== 0) return nameDiff;
+        return stableCompareText(a.slug, b.slug);
       });
-      if (!res) return;
-      const json = await res.json();
-      if (json.success && json.url) {
-        if (bannerUrlInput) bannerUrlInput.value = json.url;
-        if (bannerPreview) bannerPreview.src = json.url;
-        document.querySelectorAll('.preset-chip').forEach(c => c.classList.remove('active'));
-        if (uploadStatus) {
-          uploadStatus.textContent = 'Gambar banner berhasil diupload! ✅';
-          uploadStatus.style.color = '#34d399';
+    }
+
+    function populateProductDropdowns() {
+      const sorted = state.etalase.slice().sort((a, b) => stableCompareText(a.name || a.slug, b.name || b.slug));
+      if (reviewProdFilter) {
+        const current = reviewProdFilter.value;
+        reviewProdFilter.innerHTML =
+          '<option value="">Semua Produk</option>' +
+          sorted.map((p) => `<option value="${escapeAttr(p.slug)}">${escapeHtml(p.name || p.slug)}</option>`).join('');
+        reviewProdFilter.value = current;
+      }
+      const crSelect = document.getElementById('crProductSlug');
+      if (crSelect) {
+        const current = crSelect.value;
+        crSelect.innerHTML =
+          '<option value="">-- Pilih Produk --</option>' +
+          sorted.map((p) => `<option value="${escapeAttr(p.slug)}">${escapeHtml(p.name || p.slug)}</option>`).join('');
+        if (current) crSelect.value = current;
+      }
+    }
+
+    function applyEtalaseFilterAndRender({ resetPage = false, focusKey = null, savedScrollY = null } = {}) {
+      const q = (etalaseSearch ? etalaseSearch.value : '').trim().toLowerCase();
+      const sorted = sortEtalaseDeterministic(state.etalase);
+      state.etalaseFiltered = q
+        ? sorted.filter((p) => String(p.name || '').toLowerCase().includes(q) || String(p.slug || '').toLowerCase().includes(q))
+        : sorted;
+
+      if (resetPage) state.etalasePage = 1;
+      if (focusKey) {
+        const idx = state.etalaseFiltered.findIndex((p) => `etalase-${p.slug}` === focusKey);
+        if (idx >= 0) {
+          state.etalasePage = Math.floor(idx / state.etalasePerPage) + 1;
         }
-        showToast('Banner berhasil di-upload! 🖼️');
-      } else {
-        if (uploadStatus) {
-          uploadStatus.textContent = 'Gagal upload: ' + (json.error || 'Server error');
-          uploadStatus.style.color = '#f87171';
+      }
+
+      const cntPrio = document.getElementById('cntPrioritizedProds');
+      if (cntPrio) cntPrio.textContent = String(state.etalase.filter((p) => Number(p.display_order) > 0).length);
+
+      const countText = document.getElementById('etalaseProdCountText');
+      if (countText) countText.textContent = `${state.etalaseFiltered.length} produk etalase`;
+
+      renderEtalaseTable();
+      if (focusKey || typeof savedScrollY === 'number') {
+        restoreScrollAndFocusRow(etalaseTbody, focusKey, savedScrollY);
+      }
+    }
+
+    function renderEtalaseTable() {
+      if (!etalaseTbody) return;
+      const pageInfo = paginateList(state.etalaseFiltered, state.etalasePage, state.etalasePerPage);
+      state.etalasePage = pageInfo.page;
+
+      if (pageInfo.total === 0) {
+        etalaseTbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Tidak ada produk etalase ditemukan.</td></tr>';
+        renderPaginationBar(etalasePagination, pageInfo, 0, () => {});
+        return;
+      }
+
+      etalaseTbody.innerHTML = pageInfo.slice
+        .map((p) => {
+          const logoUrl = escapeAttr(safeLogoUrl(p.logo));
+          const sourceBadge =
+            p.source === 'LOCAL'
+              ? '<span class="status-pill paid">LOKAL</span>'
+              : p.source === 'SILVEX'
+              ? '<span class="status-pill warning">SILVEX</span>'
+              : '<span class="pay-badge pay-badge-qris">DIGITALCORE</span>';
+          const visBadge = p.is_active
+            ? '<span class="status-pill paid">● Tampil</span>'
+            : '<span class="status-pill muted">○ Tersembunyi</span>';
+
+          return `
+            <tr data-row-key="etalase-${escapeAttr(p.slug)}">
+              <td>
+                <div style="display:flex;align-items:center;gap:10px;min-width:200px;">
+                  <img src="${logoUrl}" alt="" class="prod-thumb" onerror="this.onerror=null;this.src='${ADMIN_FALLBACK_LOGO}';">
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;color:#fff;">${escapeHtml(p.name || p.slug)}</div>
+                    <div class="mono-code" style="font-size:0.73rem;color:var(--text-muted);">${escapeHtml(p.slug)}</div>
+                  </div>
+                </div>
+              </td>
+              <td>
+                <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">
+                  ${sourceBadge}
+                  <span style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(p.type || '-')}</span>
+                </div>
+              </td>
+              <td>${visBadge}</td>
+              <td style="text-align:center;">
+                <input type="number" class="stat-input-num input-display-order" min="0" value="${Number(p.display_order) || 0}" aria-label="Prioritas tampil ${escapeAttr(p.name || p.slug)}">
+              </td>
+              <td style="text-align:center;">
+                <input type="number" class="stat-input-num input-sales-count" min="0" value="${Number(p.sales_count) || 0}" aria-label="Jumlah terjual ${escapeAttr(p.name || p.slug)}">
+              </td>
+              <td style="text-align:right;">
+                <button type="button" class="btn-table-action" data-etalase-save="${escapeAttr(p.slug)}">💾 Simpan</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      renderPaginationBar(
+        etalasePagination,
+        pageInfo,
+        state.etalaseFiltered.length,
+        ({ page, perPage }) => {
+          state.etalasePage = page;
+          state.etalasePerPage = perPage;
+          renderEtalaseTable();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         }
-        alert('Gagal upload banner: ' + (json.error || 'Error'));
-      }
-    } catch (err) {
-      if (uploadStatus) {
-        uploadStatus.textContent = 'Error: ' + err.message;
-        uploadStatus.style.color = '#f87171';
-      }
-      alert('Upload error: ' + err.message);
-    }
-  });
-
-  // Accordion English toggle
-  const btnToggleEnglish = document.getElementById('btnToggleEnglishSection');
-  const enContent = document.getElementById('englishAccordionContent');
-  const arrow = document.getElementById('accordionArrow');
-  btnToggleEnglish?.addEventListener('click', () => {
-    const isOpen = enContent?.classList.toggle('open');
-    if (arrow) {
-      arrow.textContent = isOpen ? '▲ Klik untuk Tutup' : '▼ Klik untuk Buka';
-    }
-  });
-
-  // Save buttons (Top & Bottom)
-  document.getElementById('btnSaveAnnouncementTop')?.addEventListener('click', saveAnnouncementData);
-  document.getElementById('btnSaveAnnouncementBottom')?.addEventListener('click', saveAnnouncementData);
-
-  // Test Modal triggers (Top & Bottom)
-  document.getElementById('btnTestModalTop')?.addEventListener('click', openAnnouncementTestModal);
-  document.getElementById('btnTestModalBottom')?.addEventListener('click', openAnnouncementTestModal);
-
-  // Test Modal close handlers
-  const testModal = document.getElementById('announcementTestModal');
-  function closeTestModal() {
-    if (!testModal) return;
-    testModal.classList.remove('open');
-    setTimeout(() => {
-      testModal.style.display = 'none';
-    }, 200);
-  }
-
-  document.getElementById('btnTestModalClose')?.addEventListener('click', closeTestModal);
-  document.getElementById('btnTestModalOk')?.addEventListener('click', closeTestModal);
-  document.getElementById('btnTestModalNever')?.addEventListener('click', closeTestModal);
-
-  testModal?.addEventListener('click', (e) => {
-    if (e.target === testModal) closeTestModal();
-  });
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && testModal?.classList.contains('open')) {
-      closeTestModal();
-    }
-  });
-}
-
-function openAnnouncementTestModal() {
-  const modal = document.getElementById('announcementTestModal');
-  if (!modal) return;
-
-  const bannerUrl = (document.getElementById('announcementBannerUrl')?.value || '').trim() || '/logo/gambar/alert.png';
-  const title = (document.getElementById('announcementTitleID')?.value || '').trim() || 'JUDUL PENGUMUMAN';
-  const content = (document.getElementById('announcementContentID')?.value || '').trim() || 'Isi pesan pengumuman toko Anda akan muncul di sini secara rapi dan profesional.';
-  const actionText = (document.getElementById('announcementActionTextID')?.value || '').trim();
-  const actionUrl = (document.getElementById('announcementActionUrl')?.value || '').trim();
-
-  const imgEl = document.getElementById('testModalBannerImg');
-  const titleEl = document.getElementById('testModalTitle');
-  const bodyEl = document.getElementById('testModalBody');
-  const dateEl = document.getElementById('testModalDateText');
-  const actionWrap = document.getElementById('testModalActionWrap');
-  const actionLink = document.getElementById('testModalActionLink');
-
-  if (imgEl) imgEl.src = bannerUrl;
-  if (titleEl) titleEl.textContent = title;
-  if (bodyEl) bodyEl.textContent = content;
-  if (dateEl) {
-    dateEl.textContent = new Date().toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric'
-    });
-  }
-
-  if (actionWrap && actionLink) {
-    if (actionUrl) {
-      actionLink.textContent = actionText || 'Lihat Selengkapnya ➔';
-      actionWrap.style.display = 'block';
-    } else {
-      actionWrap.style.display = 'none';
-    }
-  }
-
-  modal.style.display = 'flex';
-  void modal.offsetWidth; // Reflow
-  modal.classList.add('open');
-}
-
-async function saveAnnouncementData() {
-  const isActive = !!document.getElementById('announcementIsActive')?.checked;
-  const title = (document.getElementById('announcementTitleID')?.value || '').trim();
-  const titleEN = (document.getElementById('announcementTitleEN')?.value || '').trim();
-  const content = (document.getElementById('announcementContentID')?.value || '').trim();
-  const contentEN = (document.getElementById('announcementContentEN')?.value || '').trim();
-  const bannerUrl = (document.getElementById('announcementBannerUrl')?.value || '').trim() || '/logo/gambar/alert.png';
-  const actionText = (document.getElementById('announcementActionTextID')?.value || '').trim();
-  const actionTextEN = (document.getElementById('announcementActionTextEN')?.value || '').trim();
-  const actionUrl = (document.getElementById('announcementActionUrl')?.value || '').trim();
-
-  if (isActive && !title) {
-    alert('Judul Pengumuman (Bahasa Indonesia) wajib diisi jika status pengumuman aktif!');
-    document.getElementById('announcementTitleID')?.focus();
-    return;
-  }
-
-  const payload = {
-    is_active: isActive,
-    title: title,
-    title_en: titleEN,
-    content: content,
-    content_en: contentEN,
-    banner_url: bannerUrl,
-    action_text: actionText,
-    action_text_en: actionTextEN,
-    action_url: actionUrl
-  };
-
-  const btnTop = document.getElementById('btnSaveAnnouncementTop');
-  const btnBottom = document.getElementById('btnSaveAnnouncementBottom');
-  const buttons = [btnTop, btnBottom].filter(Boolean);
-
-  // Set visual Saving State on buttons
-  buttons.forEach(btn => {
-    btn.disabled = true;
-    btn.innerHTML = '⏳ Menyimpan...';
-    btn.classList.remove('btn-saved-success');
-  });
-
-  try {
-    const res = await adminFetch('/api/admin/announcement', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-
-    if (!res) {
-      buttons.forEach(btn => {
-        btn.disabled = false;
-        btn.innerHTML = '💾 Simpan Pengumuman';
-      });
-      return;
+      );
     }
 
-    const json = await res.json();
-    if (json.success && json.data) {
-      currentAnnouncementData = json.data;
+    async function saveEtalaseRow(tr, btn) {
+      if (!tr) return;
+      const rowKey = tr.getAttribute('data-row-key') || '';
+      const slug = rowKey.replace(/^etalase-/, '');
+      if (!slug) return;
 
-      // Set visual Success State on buttons
-      buttons.forEach(btn => {
-        btn.innerHTML = '✅ Tersimpan!';
-        btn.classList.add('btn-saved-success');
-      });
+      const orderInput = tr.querySelector('.input-display-order');
+      const salesInput = tr.querySelector('.input-sales-count');
+      const display_order = Math.max(0, parseInt(orderInput ? orderInput.value : '0', 10) || 0);
+      const sales_count = Math.max(0, parseInt(salesInput ? salesInput.value : '0', 10) || 0);
 
-      showToast('Pengumuman berhasil disimpan & dipublikasikan! 📢');
-
-      updateAnnouncementStatusUI(json.data.is_active);
-
-      const lastUpdatedEl = document.getElementById('announcementLastUpdatedText');
-      if (lastUpdatedEl && json.data.updated_at) {
-        const d = new Date(json.data.updated_at * 1000);
-        lastUpdatedEl.textContent = '🕒 Terakhir Diperbarui: ' + d.toLocaleString('id-ID', {
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit'
-        }) + ' WIB';
+      const origText = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '...';
       }
 
-      // Revert buttons back to normal after 2.5s
-      setTimeout(() => {
-        buttons.forEach(btn => {
+      const savedScrollY = window.scrollY;
+      try {
+        const res = await adminFetch(`/api/admin/products/${encodeURIComponent(slug)}/display-stats`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ display_order, sales_count }),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menyimpan urutan etalase', 'error');
+          return;
+        }
+        showToast('Prioritas etalase & terjual berhasil disimpan', 'success');
+        await loadEtalaseProducts({
+          silent: true,
+          focusKey: `etalase-${slug}`,
+          savedScrollY,
+        });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) {
           btn.disabled = false;
-          btn.innerHTML = '💾 Simpan Pengumuman';
-          btn.classList.remove('btn-saved-success');
-        });
-      }, 2500);
-
-    } else {
-      buttons.forEach(btn => {
-        btn.disabled = false;
-        btn.innerHTML = '❌ Gagal Simpan';
-      });
-      alert('Gagal menyimpan pengumuman: ' + (json.error || 'Server error'));
-      setTimeout(() => {
-        buttons.forEach(btn => {
-          btn.innerHTML = '💾 Simpan Pengumuman';
-        });
-      }, 2500);
+          btn.textContent = origText;
+        }
+      }
     }
-  } catch (err) {
-    buttons.forEach(btn => {
-      btn.disabled = false;
-      btn.innerHTML = '❌ Gagal Simpan';
-    });
-    alert('Error koneksi ke server: ' + err.message);
-    setTimeout(() => {
-      buttons.forEach(btn => {
-        btn.innerHTML = '💾 Simpan Pengumuman';
+
+    async function loadEtalaseProducts({ silent = false, focusKey = null, savedScrollY = null } = {}) {
+      if (!silent && etalaseTbody) {
+        etalaseTbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Memuat daftar produk etalase...</td></tr>';
+      }
+      try {
+        const res = await adminFetch('/api/admin/etalase-products');
+        let items = [];
+        if (res) {
+          const json = await res.json();
+          if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+            items = json.data;
+          }
+        }
+        if (items.length === 0) {
+          const [dcRes, silRes, locRes] = await Promise.all([
+            adminFetch('/api/admin/products'),
+            adminFetch('/api/admin/silvex/products'),
+            adminFetch('/api/admin/custom-products'),
+          ]);
+          const merged = [];
+          for (const pair of [
+            [dcRes, 'DIGITALCORE'],
+            [silRes, 'SILVEX'],
+            [locRes, 'LOCAL'],
+          ]) {
+            if (!pair[0]) continue;
+            try {
+              const j = await pair[0].json();
+              if (j.success && Array.isArray(j.data)) {
+                j.data.forEach((item) => {
+                  merged.push({
+                    slug: item.slug,
+                    name: item.name,
+                    original_name: item.original_name || item.name,
+                    type: item.type,
+                    logo: item.logo,
+                    region: item.region,
+                    is_active: item.is_active,
+                    display_order: item.display_order || 0,
+                    sales_count: item.sales_count || 0,
+                    source: item.source || pair[1],
+                  });
+                });
+              }
+            } catch (_) {}
+          }
+          items = merged;
+        }
+        state.etalase = items;
+        populateProductDropdowns();
+        applyEtalaseFilterAndRender({ resetPage: !silent && !focusKey, focusKey, savedScrollY });
+      } catch (err) {
+        if (!silent && etalaseTbody) {
+          etalaseTbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:#f87171;">Error koneksi: ${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+    }
+
+    function applyReviewsFilterAndRender({ resetPage = false, focusKey = null, savedScrollY = null } = {}) {
+      const q = (reviewSearch ? reviewSearch.value : '').trim().toLowerCase();
+      const slugFilter = reviewProdFilter ? reviewProdFilter.value : '';
+
+      state.reviewsFiltered = state.reviews.filter((r) => {
+        if (slugFilter && r.product_slug !== slugFilter) return false;
+        if (!q) return true;
+        return (
+          String(r.author_name || '').toLowerCase().includes(q) ||
+          String(r.review_text || '').toLowerCase().includes(q) ||
+          String(r.product_slug || '').toLowerCase().includes(q) ||
+          String(r.order_invoice || '').toLowerCase().includes(q)
+        );
       });
-    }, 2500);
+
+      if (resetPage) state.reviewsPage = 1;
+      if (focusKey) {
+        const idx = state.reviewsFiltered.findIndex((r) => `review-${r.id}` === focusKey);
+        if (idx >= 0) {
+          state.reviewsPage = Math.floor(idx / state.reviewsPerPage) + 1;
+        }
+      }
+
+      const cntTotal = document.getElementById('cntTotalReviews');
+      const cntVisible = document.getElementById('cntVisibleReviews');
+      const countText = document.getElementById('reviewsCountText');
+      if (cntTotal) cntTotal.textContent = String(state.reviews.length);
+      if (cntVisible) cntVisible.textContent = String(state.reviews.filter((r) => r.is_visible).length);
+      if (countText) countText.textContent = `${state.reviewsFiltered.length} ulasan`;
+
+      renderReviewsTable();
+      if (focusKey || typeof savedScrollY === 'number') {
+        restoreScrollAndFocusRow(reviewsTbody, focusKey, savedScrollY);
+      }
+    }
+
+    function renderReviewsTable() {
+      if (!reviewsTbody) return;
+      const pageInfo = paginateList(state.reviewsFiltered, state.reviewsPage, state.reviewsPerPage);
+      state.reviewsPage = pageInfo.page;
+
+      if (pageInfo.total === 0) {
+        reviewsTbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Belum ada ulasan yang cocok dengan filter.</td></tr>';
+        renderPaginationBar(reviewsPagination, pageInfo, 0, () => {});
+        return;
+      }
+
+      reviewsTbody.innerHTML = pageInfo.slice
+        .map((r) => {
+          const stars = '★'.repeat(Math.max(1, Math.min(5, Number(r.rating) || 5)));
+          const prodItem = state.etalase.find((p) => p.slug === r.product_slug);
+          const prodName = prodItem ? prodItem.name : r.product_slug;
+          const visBadge = r.is_visible
+            ? '<span class="status-pill paid">● Tampil</span>'
+            : '<span class="status-pill muted">○ Disembunyikan</span>';
+
+          return `
+            <tr data-row-key="review-${r.id}">
+              <td class="mono-code">#${r.id}</td>
+              <td>
+                <div style="font-weight:600;color:#fff;">${escapeHtml(prodName)}</div>
+                <div class="mono-code" style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(r.product_slug)}</div>
+              </td>
+              <td>
+                <div style="font-weight:600;">${escapeHtml(r.author_name || 'Anonim')}</div>
+                ${r.order_invoice ? `<div class="mono-code" style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(r.order_invoice)}</div>` : ''}
+              </td>
+              <td style="color:#fbbf24;white-space:nowrap;">${stars} (${r.rating})</td>
+              <td style="max-width:280px;line-height:1.45;">${escapeHtml(r.review_text || '-')}</td>
+              <td>${visBadge}</td>
+              <td style="font-size:0.76rem;color:var(--text-muted);">${escapeHtml(formatDateWIB(r.created_at))}</td>
+              <td style="text-align:right;">
+                <div class="action-group">
+                  <button type="button" class="btn-table-action" data-rev-toggle="${r.id}">${r.is_visible ? '🙈 Sembunyikan' : '👁️ Tampilkan'}</button>
+                  <button type="button" class="btn-table-action" data-rev-edit="${r.id}">✏️ Edit</button>
+                  <button type="button" class="btn-table-action btn-del-review" data-rev-del="${r.id}">🗑️</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      renderPaginationBar(
+        reviewsPagination,
+        pageInfo,
+        state.reviewsFiltered.length,
+        ({ page, perPage }) => {
+          state.reviewsPage = page;
+          state.reviewsPerPage = perPage;
+          renderReviewsTable();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      );
+    }
+
+    async function loadReviews({ silent = false, focusKey = null, savedScrollY = null } = {}) {
+      if (!silent && reviewsTbody) {
+        reviewsTbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Memuat daftar ulasan...</td></tr>';
+      }
+      try {
+        const res = await adminFetch('/api/admin/reviews?limit=300');
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) return;
+        state.reviews = Array.isArray(json.data) ? json.data : [];
+        applyReviewsFilterAndRender({ resetPage: !silent && !focusKey, focusKey, savedScrollY });
+      } catch (_) {}
+    }
+
+    async function toggleReviewVisibility(id, btn) {
+      const r = state.reviews.find((x) => x.id === Number(id));
+      if (!r) return;
+      const savedScrollY = window.scrollY;
+      btn.disabled = true;
+      try {
+        const res = await adminFetch(`/api/admin/reviews/${r.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            author_name: r.author_name,
+            rating: r.rating,
+            review_text: r.review_text,
+            is_visible: !r.is_visible,
+          }),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal memperbarui visibilitas ulasan', 'error');
+          return;
+        }
+        showToast(r.is_visible ? 'Ulasan disembunyikan' : 'Ulasan ditampilkan', 'success');
+        await loadReviews({ silent: true, focusKey: `review-${r.id}`, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function deleteReview(id, btn) {
+      if (!armConfirm(btn, '⚠️ Yakin?')) return;
+      const savedScrollY = window.scrollY;
+      btn.disabled = true;
+      try {
+        const res = await adminFetch(`/api/admin/reviews/${id}`, { method: 'DELETE' });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menghapus ulasan', 'error');
+          return;
+        }
+        showToast('Ulasan berhasil dihapus', 'success');
+        await loadReviews({ silent: true, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      }
+    }
+
+    function openEditReviewModal(id) {
+      const r = state.reviews.find((x) => x.id === Number(id));
+      if (!r || !editModal) return;
+      const prod = state.etalase.find((p) => p.slug === r.product_slug);
+      document.getElementById('erReviewId').value = String(r.id);
+      document.getElementById('erProductTitle').value = prod ? `${prod.name} (${r.product_slug})` : r.product_slug;
+      document.getElementById('erAuthorName').value = r.author_name || '';
+      document.getElementById('erRating').value = String(r.rating || 5);
+      document.getElementById('erReviewText').value = r.review_text || '';
+      document.getElementById('erIsVisible').checked = Boolean(r.is_visible);
+      openModal(editModal);
+    }
+
+    function switchTab(tabName) {
+      state.activeTab = tabName;
+      const isEtalase = tabName === 'etalase';
+      if (tabEtalaseBtn) tabEtalaseBtn.classList.toggle('active', isEtalase);
+      if (tabReviewsBtn) tabReviewsBtn.classList.toggle('active', !isEtalase);
+      if (sectionEtalase) sectionEtalase.style.display = isEtalase ? 'block' : 'none';
+      if (sectionReviews) sectionReviews.style.display = isEtalase ? 'none' : 'block';
+    }
+
+    if (tabEtalaseBtn) tabEtalaseBtn.addEventListener('click', () => switchTab('etalase'));
+    if (tabReviewsBtn) tabReviewsBtn.addEventListener('click', () => switchTab('reviews'));
+
+    if (etalaseTbody) {
+      etalaseTbody.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-etalase-save]');
+        if (btn) saveEtalaseRow(btn.closest('tr'), btn);
+      });
+      etalaseTbody.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.target.classList.contains('input-display-order') || e.target.classList.contains('input-sales-count'))) {
+          e.preventDefault();
+          const tr = e.target.closest('tr');
+          const btn = tr ? tr.querySelector('[data-etalase-save]') : null;
+          saveEtalaseRow(tr, btn);
+        }
+      });
+    }
+
+    if (reviewsTbody) {
+      reviewsTbody.addEventListener('click', (e) => {
+        const tog = e.target.closest('[data-rev-toggle]');
+        if (tog) return toggleReviewVisibility(tog.dataset.revToggle, tog);
+        const edit = e.target.closest('[data-rev-edit]');
+        if (edit) return openEditReviewModal(edit.dataset.revEdit);
+        const del = e.target.closest('[data-rev-del]');
+        if (del) return deleteReview(del.dataset.revDel, del);
+      });
+    }
+
+    if (etalaseSearch) etalaseSearch.addEventListener('input', () => applyEtalaseFilterAndRender({ resetPage: true }));
+    if (reviewSearch) reviewSearch.addEventListener('input', () => applyReviewsFilterAndRender({ resetPage: true }));
+    if (reviewProdFilter) reviewProdFilter.addEventListener('change', () => applyReviewsFilterAndRender({ resetPage: true }));
+
+    const openCreateBtn = document.getElementById('btnOpenCreateReviewModal');
+    if (openCreateBtn) openCreateBtn.addEventListener('click', () => openModal(createModal));
+    ['closeCreateReviewBtn', 'cancelCreateReviewBtn'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => closeModal(createModal));
+    });
+    ['closeEditReviewBtn', 'cancelEditReviewBtn'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => closeModal(editModal));
+    });
+
+    const createForm = document.getElementById('createReviewForm');
+    if (createForm) {
+      createForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('submitCreateReviewBtn');
+        const orig = btn ? btn.textContent : '';
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Menyimpan...';
+        }
+        const savedScrollY = window.scrollY;
+        try {
+          const payload = {
+            product_slug: document.getElementById('crProductSlug').value,
+            author_name: document.getElementById('crAuthorName').value.trim(),
+            rating: parseInt(document.getElementById('crRating').value, 10) || 5,
+            review_text: document.getElementById('crReviewText').value.trim(),
+            is_visible: document.getElementById('crIsVisible').checked,
+          };
+          const res = await adminFetch('/api/admin/reviews', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!res) return;
+          const json = await res.json();
+          if (!json.success) {
+            showToast(json.error || 'Gagal menyimpan ulasan', 'error');
+            return;
+          }
+          createForm.reset();
+          closeModal(createModal);
+          switchTab('reviews');
+          showToast('Ulasan manual berhasil ditambahkan', 'success');
+          const createdId = json.data && json.data.id;
+          await loadReviews({ silent: true, focusKey: createdId ? `review-${createdId}` : null, savedScrollY });
+        } catch (err) {
+          showToast('Terjadi kesalahan: ' + err.message, 'error');
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = orig;
+          }
+        }
+      });
+    }
+
+    const editForm = document.getElementById('editReviewForm');
+    if (editForm) {
+      editForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = document.getElementById('erReviewId').value;
+        const btn = document.getElementById('submitEditReviewBtn');
+        const orig = btn ? btn.textContent : '';
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Menyimpan...';
+        }
+        const savedScrollY = window.scrollY;
+        try {
+          const payload = {
+            author_name: document.getElementById('erAuthorName').value.trim(),
+            rating: parseInt(document.getElementById('erRating').value, 10) || 5,
+            review_text: document.getElementById('erReviewText').value.trim(),
+            is_visible: document.getElementById('erIsVisible').checked,
+          };
+          const res = await adminFetch(`/api/admin/reviews/${encodeURIComponent(id)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!res) return;
+          const json = await res.json();
+          if (!json.success) {
+            showToast(json.error || 'Gagal memperbarui ulasan', 'error');
+            return;
+          }
+          closeModal(editModal);
+          showToast('Ulasan berhasil diperbarui', 'success');
+          await loadReviews({ silent: true, focusKey: `review-${id}`, savedScrollY });
+        } catch (err) {
+          showToast('Terjadi kesalahan: ' + err.message, 'error');
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = orig;
+          }
+        }
+      });
+    }
+
+    const refreshBtn = document.getElementById('btnRefreshReviewsPage');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        await Promise.all([loadEtalaseProducts({ silent: true }), loadReviews({ silent: true })]);
+        refreshBtn.disabled = false;
+        showToast('Data etalase & ulasan diperbarui', 'info');
+      });
+    }
+
+    registerPageRefresh(async () => {
+      await Promise.all([loadEtalaseProducts({ silent: true }), loadReviews({ silent: true })]);
+    });
+    loadEtalaseProducts({ silent: false });
+    loadReviews({ silent: false });
+    return true;
   }
-}
 
-window.initAnnouncementPage = initAnnouncementPage;
+  // =========================================================================
+  // 8. TRANSLATIONS CONTROLLER (translations.html)
+  // =========================================================================
 
+  function initTranslationsController() {
+    const tbody = document.getElementById('translationsTableBody');
+    if (!tbody) return false;
 
+    const searchInput = document.getElementById('searchTransInput');
+    const sortSelect = document.getElementById('sortTransSelect');
+    const paginationEl = document.getElementById('translationsPagination');
+    const filterButtons = Array.from(document.querySelectorAll('[data-tfilter]'));
+    const modal = document.getElementById('editTransModal');
+
+    const state = {
+      all: [],
+      filtered: [],
+      filter: 'ALL',
+      sort: 'name-asc',
+      page: 1,
+      perPage: 25,
+    };
+
+    function updateCounters() {
+      const total = state.all.length;
+      const translated = state.all.filter((x) => x.is_translated).length;
+      const elTotal = document.getElementById('cntTotalProds');
+      const elTrans = document.getElementById('cntTranslatedProds');
+      const elPend = document.getElementById('cntPendingProds');
+      if (elTotal) elTotal.textContent = String(total);
+      if (elTrans) elTrans.textContent = String(translated);
+      if (elPend) elPend.textContent = String(total - translated);
+    }
+
+    function applyFilterAndRender({ resetPage = false, focusKey = null, savedScrollY = null } = {}) {
+      const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      let list = state.all.filter((p) => {
+        if (state.filter === 'TRANSLATED' && !p.is_translated) return false;
+        if (state.filter === 'PENDING' && p.is_translated) return false;
+        if (!q) return true;
+        return (
+          String(p.name_id || '').toLowerCase().includes(q) ||
+          String(p.name_en || '').toLowerCase().includes(q) ||
+          String(p.slug || '').toLowerCase().includes(q) ||
+          String(p.type_id || '').toLowerCase().includes(q)
+        );
+      });
+
+      list = sortItemsByMode(list, state.sort, {
+        getName: (p) => p.name_id || p.slug,
+        getKey: (p) => p.slug,
+        isPending: (p) => !p.is_translated,
+      });
+
+      state.filtered = list;
+      if (resetPage) state.page = 1;
+      if (focusKey) {
+        const idx = list.findIndex((p) => p.slug === focusKey);
+        if (idx >= 0) {
+          state.page = Math.floor(idx / state.perPage) + 1;
+        }
+      }
+
+      renderTable();
+      if (focusKey || typeof savedScrollY === 'number') {
+        restoreScrollAndFocusRow(tbody, focusKey, savedScrollY);
+      }
+    }
+
+    function renderTable() {
+      const pageInfo = paginateList(state.filtered, state.page, state.perPage);
+      state.page = pageInfo.page;
+
+      if (pageInfo.total === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Tidak ada produk yang cocok dengan filter terjemahan.</td></tr>';
+        renderPaginationBar(paginationEl, pageInfo, 0, () => {});
+        return;
+      }
+
+      tbody.innerHTML = pageInfo.slice
+        .map((p, idx) => {
+          const rowNum = pageInfo.startIdx + idx + 1;
+          const badge = p.is_translated
+            ? '<span class="trans-status-badge badge-trans-done">● Terjemahan Siap</span>'
+            : '<span class="trans-status-badge badge-trans-pending">○ Fallback ID</span>';
+
+          return `
+            <tr data-row-key="${escapeAttr(p.slug)}">
+              <td class="mono-code" style="color:var(--text-muted);">${rowNum}</td>
+              <td>
+                <div style="font-weight:700;color:#fff;">${escapeHtml(p.name_id || p.slug)}</div>
+                <div class="mono-code" style="font-size:0.73rem;color:var(--text-muted);">${escapeHtml(p.slug)} · ${escapeHtml(p.source || 'UPSTREAM')}</div>
+              </td>
+              <td>${escapeHtml(p.type_id || '-')}</td>
+              <td>${badge}</td>
+              <td style="color:${p.name_en ? '#a5b4fc' : 'var(--text-muted)'};">${escapeHtml(p.name_en || '(Belum diisi)')}</td>
+              <td style="text-align:right;">
+                <button type="button" class="btn-table-action" data-trans-edit="${escapeAttr(p.slug)}">🌐 Edit EN</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      renderPaginationBar(
+        paginationEl,
+        pageInfo,
+        state.filtered.length,
+        ({ page, perPage }) => {
+          state.page = page;
+          state.perPage = perPage;
+          renderTable();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      );
+    }
+
+    function openEditTrans(slug) {
+      const p = state.all.find((x) => x.slug === slug);
+      if (!p || !modal) return;
+      document.getElementById('modalProductSlugBadge').textContent = `slug: ${p.slug}`;
+      document.getElementById('transProductSlug').value = p.slug;
+      document.getElementById('origNameID').value = p.name_id || '';
+      document.getElementById('origTypeID').value = p.type_id || '';
+      document.getElementById('origRegionID').value = p.region_id || '';
+      document.getElementById('origWarrantyID').value = p.warranty_id || '';
+      document.getElementById('origDescID').value = p.description_id || '';
+      document.getElementById('origTermsID').value = p.terms_id || '';
+
+      document.getElementById('transNameEN').value = p.name_en || '';
+      document.getElementById('transTypeEN').value = p.type_en || '';
+      document.getElementById('transRegionEN').value = p.region_en || '';
+      document.getElementById('transWarrantyEN').value = p.warranty_en || '';
+      document.getElementById('transDescEN').value = p.description_en || '';
+      document.getElementById('transTermsEN').value = p.terms_en || '';
+
+      openModal(modal);
+    }
+
+    async function autoDraftEN() {
+      const btn = document.getElementById('btnAutoDraft');
+      const orig = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '✨ Menerjemahkan...';
+      }
+      try {
+        const res = await adminFetch('/api/admin/translations/auto-draft', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            texts: {
+              name: document.getElementById('origNameID').value.trim(),
+              type: document.getElementById('origTypeID').value.trim(),
+              region: document.getElementById('origRegionID').value.trim(),
+              warranty: document.getElementById('origWarrantyID').value.trim(),
+              description: document.getElementById('origDescID').value.trim(),
+              terms: document.getElementById('origTermsID').value.trim(),
+            },
+          }),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success || !json.data) {
+          showToast(json.error || 'Gagal membuat auto-draft EN', 'error');
+          return;
+        }
+        const d = json.data;
+        if (d.name) document.getElementById('transNameEN').value = d.name;
+        if (d.type) document.getElementById('transTypeEN').value = d.type;
+        if (d.region) document.getElementById('transRegionEN').value = d.region;
+        if (d.warranty) document.getElementById('transWarrantyEN').value = d.warranty;
+        if (d.description) document.getElementById('transDescEN').value = d.description;
+        if (d.terms) document.getElementById('transTermsEN').value = d.terms;
+        showToast('Draf terjemahan Bahasa Inggris berhasil disusun', 'success');
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
+    }
+
+    async function saveTranslation(e) {
+      if (e) e.preventDefault();
+      const slug = document.getElementById('transProductSlug').value;
+      if (!slug) return;
+      const btn = document.getElementById('btnSaveTranslation');
+      const orig = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan...';
+      }
+
+      const savedScrollY = window.scrollY;
+      try {
+        const res = await adminFetch(`/api/admin/translations/${encodeURIComponent(slug)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name_en: document.getElementById('transNameEN').value.trim(),
+            type_en: document.getElementById('transTypeEN').value.trim(),
+            region_en: document.getElementById('transRegionEN').value.trim(),
+            warranty_en: document.getElementById('transWarrantyEN').value.trim(),
+            description_en: document.getElementById('transDescEN').value.trim(),
+            terms_en: document.getElementById('transTermsEN').value.trim(),
+          }),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menyimpan terjemahan', 'error');
+          return;
+        }
+        closeModal(modal);
+        showToast('Terjemahan produk berhasil disimpan', 'success');
+        await loadTranslations({ silent: true, focusKey: slug, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
+    }
+
+    async function loadTranslations({ silent = false, focusKey = null, savedScrollY = null } = {}) {
+      if (!silent) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Memuat data terjemahan produk...</td></tr>';
+      }
+      try {
+        const res = await adminFetch('/api/admin/translations');
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          if (!silent) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:#f87171;">${escapeHtml(json.error || 'Gagal memuat')}</td></tr>`;
+          }
+          return;
+        }
+        state.all = Array.isArray(json.data) ? json.data : [];
+        updateCounters();
+        applyFilterAndRender({ resetPage: !silent && !focusKey, focusKey, savedScrollY });
+      } catch (err) {
+        if (!silent) {
+          tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:2.5rem;color:#f87171;">Error koneksi: ${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+    }
+
+    tbody.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-trans-edit]');
+      if (btn) openEditTrans(btn.dataset.transEdit);
+    });
+
+    if (searchInput) searchInput.addEventListener('input', () => applyFilterAndRender({ resetPage: true }));
+    if (sortSelect) {
+      sortSelect.addEventListener('change', () => {
+        state.sort = sortSelect.value || 'name-asc';
+        applyFilterAndRender({ resetPage: true });
+      });
+    }
+    filterButtons.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const current = e.currentTarget;
+        state.filter = current.dataset.tfilter || 'ALL';
+        filterButtons.forEach((b) => b.classList.toggle('active', b === current));
+        applyFilterAndRender({ resetPage: true });
+      });
+    });
+
+    const refreshBtn = document.getElementById('btnRefreshTranslations');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        await loadTranslations({ silent: true });
+        refreshBtn.disabled = false;
+        showToast('Daftar terjemahan diperbarui', 'info');
+      });
+    }
+
+    ['btnCloseEditTransModal', 'btnCancelTransModal'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => closeModal(modal));
+    });
+
+    const autoBtn = document.getElementById('btnAutoDraft');
+    if (autoBtn) autoBtn.addEventListener('click', autoDraftEN);
+
+    const form = document.getElementById('transForm');
+    if (form) form.addEventListener('submit', saveTranslation);
+
+    registerPageRefresh(() => loadTranslations({ silent: true }));
+    loadTranslations({ silent: false });
+    return true;
+  }
+
+  // =========================================================================
+  // 9. VOUCHERS CONTROLLER (vouchers.html)
+  // =========================================================================
+
+  function initVouchersController() {
+    const tbody = document.getElementById('vouchersTableBody');
+    if (!tbody) return false;
+
+    const searchInput = document.getElementById('searchVoucherInput');
+    const paginationEl = document.getElementById('vouchersPagination');
+    const form = document.getElementById('createVoucherForm');
+    const genBtn = document.getElementById('btnGenCode');
+    const refreshBtn = document.getElementById('btnRefreshVouchers');
+
+    const state = {
+      all: [],
+      filtered: [],
+      page: 1,
+      perPage: 25,
+    };
+
+    function updateCounters() {
+      const total = state.all.length;
+      const active = state.all.filter((v) => v.is_active && (!v.max_usage || v.used_count < v.max_usage)).length;
+      const used = state.all.reduce((acc, v) => acc + (Number(v.used_count) || 0), 0);
+
+      const elTotal = document.getElementById('statTotalVouchers');
+      const elActive = document.getElementById('statActiveVouchers');
+      const elUsed = document.getElementById('statUsedVouchers');
+      if (elTotal) elTotal.textContent = String(total);
+      if (elActive) elActive.textContent = String(active);
+      if (elUsed) elUsed.textContent = String(used);
+    }
+
+    function applyFilterAndRender({ resetPage = false, focusKey = null, savedScrollY = null } = {}) {
+      const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      state.filtered = q
+        ? state.all.filter(
+            (v) =>
+              String(v.code || '').toLowerCase().includes(q) ||
+              String(v.note || '').toLowerCase().includes(q)
+          )
+        : state.all.slice();
+
+      if (resetPage) state.page = 1;
+      if (focusKey) {
+        const idx = state.filtered.findIndex((v) => String(v.id) === String(focusKey) || v.code === focusKey);
+        if (idx >= 0) {
+          state.page = Math.floor(idx / state.perPage) + 1;
+        }
+      }
+
+      renderTable();
+      if (focusKey || typeof savedScrollY === 'number') {
+        restoreScrollAndFocusRow(tbody, focusKey, savedScrollY);
+      }
+    }
+
+    function renderTable() {
+      const pageInfo = paginateList(state.filtered, state.page, state.perPage);
+      state.page = pageInfo.page;
+
+      if (pageInfo.total === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Belum ada voucher yang diterbitkan.</td></tr>';
+        renderPaginationBar(paginationEl, pageInfo, 0, () => {});
+        return;
+      }
+
+      tbody.innerHTML = pageInfo.slice
+        .map((v) => {
+          const isExpired = v.expires_at && new Date(v.expires_at).getTime() < Date.now();
+          const isExhausted = v.max_usage > 0 && v.used_count >= v.max_usage;
+          let statusPill = '<span class="status-pill paid">● Aktif</span>';
+          if (!v.is_active) statusPill = '<span class="status-pill muted">○ Nonaktif</span>';
+          else if (isExpired) statusPill = '<span class="status-pill warning">⏰ Kedaluwarsa</span>';
+          else if (isExhausted) statusPill = '<span class="status-pill failed">Habis Kuota</span>';
+
+          const sigPill =
+            v.signature_valid !== false
+              ? '<span class="status-pill paid">✓ HMAC Valid</span>'
+              : '<span class="status-pill failed">⚠️ Invalid</span>';
+
+          return `
+            <tr data-row-key="voucher-${v.id}">
+              <td>
+                <div class="mono-code" style="font-weight:700;color:#fff;">${escapeHtml(v.code)}</div>
+                ${v.note ? `<div style="font-size:0.72rem;color:var(--text-muted);">${escapeHtml(v.note)}</div>` : ''}
+              </td>
+              <td class="money-cell" style="color:#34d399;">-${formatIDR(v.discount_idr)}</td>
+              <td class="mono-code">${v.used_count || 0} / ${v.max_usage || '∞'}</td>
+              <td class="money-cell">${v.min_spend_idr > 0 ? formatIDR(v.min_spend_idr) : 'Tanpa minimal'}</td>
+              <td style="font-size:0.78rem;color:var(--text-muted);">${v.expires_at ? escapeHtml(formatDateWIB(v.expires_at)) : 'Selamanya'}</td>
+              <td>${sigPill}</td>
+              <td>${statusPill}</td>
+              <td style="text-align:right;">
+                <div class="action-group">
+                  <button type="button" class="btn-table-action" data-voucher-toggle="${v.id}">${v.is_active ? '⏸️ Nonaktifkan' : '▶️ Aktifkan'}</button>
+                  <button type="button" class="btn-table-action btn-del-review" data-voucher-del="${v.id}">🗑️</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      renderPaginationBar(
+        paginationEl,
+        pageInfo,
+        state.filtered.length,
+        ({ page, perPage }) => {
+          state.page = page;
+          state.perPage = perPage;
+          renderTable();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      );
+    }
+
+    async function loadVouchers({ silent = false, focusKey = null, savedScrollY = null } = {}) {
+      if (!silent) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Memuat daftar voucher...</td></tr>';
+      }
+      try {
+        const res = await adminFetch('/api/admin/vouchers');
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) return;
+        state.all = Array.isArray(json.data) ? json.data : [];
+        updateCounters();
+        applyFilterAndRender({ resetPage: !silent && !focusKey, focusKey, savedScrollY });
+      } catch (_) {}
+    }
+
+    if (genBtn) {
+      genBtn.addEventListener('click', () => {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let rand = '';
+        for (let i = 0; i < 6; i += 1) {
+          rand += chars.charAt(Math.floor(Math.random() * chars.length));
+        }
+        const vCode = document.getElementById('vCode');
+        if (vCode) vCode.value = `DIGI-${rand}`;
+      });
+    }
+
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('btnSubmitVoucher');
+        const orig = btn ? btn.textContent : '';
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Menerbitkan...';
+        }
+        const expiresVal = document.getElementById('vExpiresAt')?.value;
+        const payload = {
+          code: document.getElementById('vCode').value.trim().toUpperCase(),
+          discount_idr: parseInt(document.getElementById('vDiscount').value, 10) || 0,
+          max_usage: parseInt(document.getElementById('vMaxUsage').value, 10) || 10,
+          min_spend_idr: parseInt(document.getElementById('vMinSpend').value, 10) || 0,
+          expires_at: expiresVal ? new Date(expiresVal).toISOString() : '',
+          note: document.getElementById('vNote').value.trim(),
+          admin_password: document.getElementById('vAdminPassword').value,
+        };
+
+        const savedScrollY = window.scrollY;
+        try {
+          const res = await adminFetch('/api/admin/vouchers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!res) return;
+          const json = await res.json();
+          if (!json.success) {
+            showToast(json.error || 'Gagal menerbitkan voucher', 'error');
+            return;
+          }
+          form.reset();
+          document.getElementById('vMaxUsage').value = '10';
+          document.getElementById('vMinSpend').value = '0';
+          showToast(json.message || 'Voucher berhasil diterbitkan', 'success');
+          const createdId = json.data && json.data.id;
+          await loadVouchers({
+            silent: true,
+            focusKey: createdId ? `voucher-${createdId}` : null,
+            savedScrollY,
+          });
+        } catch (err) {
+          showToast('Terjadi kesalahan: ' + err.message, 'error');
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = orig;
+          }
+        }
+      });
+    }
+
+    tbody.addEventListener('click', async (e) => {
+      const togBtn = e.target.closest('[data-voucher-toggle]');
+      if (togBtn) {
+        const id = togBtn.dataset.voucherToggle;
+        const savedScrollY = window.scrollY;
+        togBtn.disabled = true;
+        try {
+          const res = await adminFetch(`/api/admin/vouchers/${id}/toggle`, { method: 'POST' });
+          if (!res) return;
+          const json = await res.json();
+          if (!json.success) {
+            showToast(json.error || 'Gagal mengubah status voucher', 'error');
+            return;
+          }
+          showToast('Status voucher diperbarui', 'success');
+          await loadVouchers({ silent: true, focusKey: `voucher-${id}`, savedScrollY });
+        } catch (err) {
+          showToast('Terjadi kesalahan: ' + err.message, 'error');
+        } finally {
+          togBtn.disabled = false;
+        }
+        return;
+      }
+
+      const delBtn = e.target.closest('[data-voucher-del]');
+      if (delBtn) {
+        if (!armConfirm(delBtn, '⚠️ Yakin?')) return;
+        const id = delBtn.dataset.voucherDel;
+        const savedScrollY = window.scrollY;
+        delBtn.disabled = true;
+        try {
+          const res = await adminFetch(`/api/admin/vouchers/${id}`, { method: 'DELETE' });
+          if (!res) return;
+          const json = await res.json();
+          if (!json.success) {
+            showToast(json.error || 'Gagal menghapus voucher', 'error');
+            return;
+          }
+          showToast('Voucher berhasil dihapus', 'success');
+          await loadVouchers({ silent: true, savedScrollY });
+        } catch (err) {
+          showToast('Terjadi kesalahan: ' + err.message, 'error');
+        }
+      }
+    });
+
+    if (searchInput) searchInput.addEventListener('input', () => applyFilterAndRender({ resetPage: true }));
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        await loadVouchers({ silent: true });
+        refreshBtn.disabled = false;
+        showToast('Daftar voucher diperbarui', 'info');
+      });
+    }
+
+    registerPageRefresh(() => loadVouchers({ silent: true }));
+    loadVouchers({ silent: false });
+    return true;
+  }
+
+  // =========================================================================
+  // 10. ANNOUNCEMENT POPUP CONTROLLER (announcement.html)
+  // =========================================================================
+
+  function initAnnouncementController() {
+    const titleIdInput = document.getElementById('announcementTitleID');
+    if (!titleIdInput) return false;
+
+    const activeSwitch = document.getElementById('announcementIsActive');
+    const statusWrap = document.getElementById('statusHeaderWrap');
+    const statusPill = document.getElementById('statusBadgePill');
+    const statusDesc = document.getElementById('statusDescText');
+    const bannerPreview = document.getElementById('announcementBannerPreview');
+    const bannerUrlInput = document.getElementById('announcementBannerUrl');
+    const fileInput = document.getElementById('announcementFileInput');
+    const uploadStatus = document.getElementById('uploadStatusText');
+    const presetChips = Array.from(document.querySelectorAll('.preset-chip'));
+    const englishToggleBtn = document.getElementById('btnToggleEnglishSection');
+    const englishAccordion = document.getElementById('englishAccordionContent');
+    const accordionArrow = document.getElementById('accordionArrow');
+    const testModal = document.getElementById('announcementTestModal');
+
+    function syncStatusBanner() {
+      const on = Boolean(activeSwitch && activeSwitch.checked);
+      if (statusWrap) {
+        statusWrap.classList.toggle('is-active', on);
+        statusWrap.classList.toggle('is-inactive', !on);
+      }
+      if (statusPill) {
+        statusPill.className = `status-badge-pill ${on ? 'active' : 'inactive'}`;
+        statusPill.textContent = on ? '● AKTIF' : '○ NONAKTIF';
+      }
+      if (statusDesc) {
+        statusDesc.textContent = on
+          ? 'Popup pengumuman AKTIF dan akan ditampilkan kepada pengunjung baru toko.'
+          : 'Saat ini popup pengumuman disembunyikan dan tidak akan muncul di toko.';
+      }
+    }
+
+    function syncBannerPreview(url) {
+      const clean = safeLogoUrl(url, '/logo/gambar/alert.png');
+      if (bannerPreview) bannerPreview.src = clean;
+      presetChips.forEach((chip) => {
+        chip.classList.toggle('active', (chip.dataset.url || '') === url);
+      });
+    }
+
+    async function loadAnnouncement() {
+      try {
+        const res = await adminFetch('/api/admin/announcement');
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success || !json.data) return;
+        const d = json.data;
+
+        if (activeSwitch) activeSwitch.checked = Boolean(d.is_active);
+        titleIdInput.value = d.title || '';
+        document.getElementById('announcementContentID').value = d.content || '';
+        document.getElementById('announcementTitleEN').value = d.title_en || '';
+        document.getElementById('announcementContentEN').value = d.content_en || '';
+        document.getElementById('announcementActionTextID').value = d.action_text || '';
+        document.getElementById('announcementActionTextEN').value = d.action_text_en || '';
+        document.getElementById('announcementActionUrl').value = d.action_url || '';
+
+        const url = d.banner_url || '/logo/gambar/alert.png';
+        if (bannerUrlInput) bannerUrlInput.value = url;
+        syncBannerPreview(url);
+        syncStatusBanner();
+
+        const lastEl = document.getElementById('announcementLastUpdatedText');
+        if (lastEl) {
+          lastEl.textContent = d.updated_at ? `Diperbarui: ${formatDateWIB(d.updated_at)}` : 'Tersinkron dengan server';
+        }
+      } catch (_) {}
+    }
+
+    async function saveAnnouncement() {
+      const isActive = Boolean(activeSwitch && activeSwitch.checked);
+      const title = titleIdInput.value.trim();
+      const content = document.getElementById('announcementContentID').value.trim();
+      if (isActive && !title) {
+        showToast('Judul pengumuman wajib diisi jika status aktif', 'warning');
+        return;
+      }
+
+      const payload = {
+        is_active: isActive,
+        title,
+        content,
+        title_en: document.getElementById('announcementTitleEN').value.trim(),
+        content_en: document.getElementById('announcementContentEN').value.trim(),
+        action_text: document.getElementById('announcementActionTextID').value.trim(),
+        action_text_en: document.getElementById('announcementActionTextEN').value.trim(),
+        action_url: document.getElementById('announcementActionUrl').value.trim(),
+        banner_url: (bannerUrlInput ? bannerUrlInput.value.trim() : '') || '/logo/gambar/alert.png',
+      };
+
+      const btns = ['btnSaveAnnouncementTop', 'btnSaveAnnouncementBottom']
+        .map((id) => document.getElementById(id))
+        .filter(Boolean);
+      btns.forEach((b) => {
+        b.disabled = true;
+      });
+
+      try {
+        const res = await adminFetch('/api/admin/announcement', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menyimpan pengumuman', 'error');
+          return;
+        }
+        const lastEl = document.getElementById('announcementLastUpdatedText');
+        if (lastEl) lastEl.textContent = `Diperbarui: ${formatDateWIB(Date.now())}`;
+        showToast('Pengumuman toko berhasil disimpan', 'success');
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        btns.forEach((b) => {
+          b.disabled = false;
+        });
+      }
+    }
+
+    function openPreviewModal() {
+      if (!testModal) return;
+      const bannerUrl = safeLogoUrl(bannerUrlInput ? bannerUrlInput.value.trim() : '', '/logo/gambar/alert.png');
+      document.getElementById('testModalBannerImg').src = bannerUrl;
+      document.getElementById('testModalTitle').textContent = titleIdInput.value.trim() || 'PENGUMUMAN TOKO';
+      document.getElementById('testModalDateText').textContent = formatDateWIB(Date.now());
+      document.getElementById('testModalBody').textContent =
+        document.getElementById('announcementContentID').value.trim() || 'Isi pengumuman toko akan tampil di sini.';
+
+      const actWrap = document.getElementById('testModalActionWrap');
+      const actLink = document.getElementById('testModalActionLink');
+      const actText = document.getElementById('announcementActionTextID').value.trim();
+      const actUrl = document.getElementById('announcementActionUrl').value.trim();
+      if (actWrap && actLink) {
+        if (actUrl) {
+          actWrap.style.display = 'block';
+          actLink.textContent = actText || 'Lihat Selengkapnya ➔';
+        } else {
+          actWrap.style.display = 'none';
+        }
+      }
+      openModal(testModal);
+    }
+
+    if (activeSwitch) activeSwitch.addEventListener('change', syncStatusBanner);
+    presetChips.forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const url = chip.dataset.url || '/logo/gambar/alert.png';
+        if (bannerUrlInput) bannerUrlInput.value = url;
+        syncBannerPreview(url);
+      });
+    });
+    if (bannerUrlInput) {
+      bannerUrlInput.addEventListener('input', () => syncBannerPreview(bannerUrlInput.value.trim()));
+    }
+
+    if (fileInput) {
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        const fd = new FormData();
+        fd.append('banner', file);
+        if (uploadStatus) {
+          uploadStatus.style.display = 'block';
+          uploadStatus.style.color = '#93c5fd';
+          uploadStatus.textContent = 'Mengupload gambar banner...';
+        }
+        try {
+          const res = await adminFetch('/api/admin/announcement/upload', { method: 'POST', body: fd });
+          if (!res) return;
+          const json = await res.json();
+          if (!json.success || !json.url) {
+            if (uploadStatus) {
+              uploadStatus.style.color = '#f87171';
+              uploadStatus.textContent = json.error || 'Upload banner gagal';
+            }
+            showToast(json.error || 'Upload banner gagal', 'error');
+            return;
+          }
+          if (bannerUrlInput) bannerUrlInput.value = json.url;
+          syncBannerPreview(json.url);
+          if (uploadStatus) {
+            uploadStatus.style.color = '#34d399';
+            uploadStatus.textContent = `Banner terunggah: ${json.url}`;
+          }
+          showToast('Gambar banner berhasil diunggah', 'success');
+        } catch (err) {
+          showToast('Gagal upload banner: ' + err.message, 'error');
+        }
+      });
+    }
+
+    if (englishToggleBtn && englishAccordion) {
+      englishToggleBtn.addEventListener('click', () => {
+        const willOpen = !englishAccordion.classList.contains('open');
+        englishAccordion.classList.toggle('open', willOpen);
+        if (accordionArrow) accordionArrow.textContent = willOpen ? '▲ Tutup' : '▼ Klik untuk Buka';
+      });
+    }
+
+    ['btnSaveAnnouncementTop', 'btnSaveAnnouncementBottom'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', saveAnnouncement);
+    });
+    ['btnTestModalTop', 'btnTestModalBottom'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', openPreviewModal);
+    });
+    ['btnTestModalClose', 'btnTestModalNever', 'btnTestModalOk'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => closeModal(testModal));
+    });
+
+    registerPageRefresh(loadAnnouncement);
+    loadAnnouncement();
+    return true;
+  }
+
+  // =========================================================================
+  // 11. SETTINGS & DATABASE MAINTENANCE CONTROLLER (settings.html)
+  // =========================================================================
+
+  function initSettingsController() {
+    const rateInput = document.getElementById('cfgUsdRate');
+    if (!rateInput) return false;
+
+    const dcToggle = document.getElementById('cfgDigitalCoreEnabled');
+    const dcBadge = document.getElementById('badgeDcSwitchState');
+    const silToggle = document.getElementById('cfgSilvexEnabled');
+    const silBadge = document.getElementById('badgeSilvexSwitchState');
+    const dbModal = document.getElementById('dbMaintenanceModal');
+
+    function syncSwitchBadge(input, badge) {
+      if (!input || !badge) return;
+      const on = Boolean(input.checked);
+      badge.textContent = on ? '● ON (AKTIF)' : '○ OFF (NONAKTIF)';
+      badge.style.background = on ? 'rgba(16, 185, 129, 0.2)' : 'rgba(148, 163, 184, 0.16)';
+      badge.style.color = on ? '#34d399' : '#94a3b8';
+    }
+
+    async function loadSettings() {
+      try {
+        const res = await adminFetch('/api/admin/settings');
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success || !json.data) return;
+        const d = json.data;
+
+        rateInput.value = d.usd_rate || '18000';
+        document.getElementById('cfgMarginPct').value = d.margin_percent || '25';
+        document.getElementById('cfgMarginFixed').value = d.margin_fixed || '2000';
+        document.getElementById('cfgMaxSurgePct').value = d.max_surge_disable_percent || '50';
+        if (dcToggle) dcToggle.checked = d.digitalcore_enabled !== 'false';
+        if (silToggle) silToggle.checked = d.silvex_enabled !== 'false';
+        syncSwitchBadge(dcToggle, dcBadge);
+        syncSwitchBadge(silToggle, silBadge);
+      } catch (_) {}
+    }
+
+    async function saveSettings() {
+      const rateNum = parseFloat(rateInput.value || '0');
+      if (Number.isNaN(rateNum) || rateNum < 16000) {
+        showToast('Kurs USD/USDT minimal Rp 16.000 untuk keamanan modal toko', 'warning');
+        return;
+      }
+
+      const btn = document.getElementById('btnSaveSettings');
+      const orig = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan...';
+      }
+
+      try {
+        const payload = {
+          usd_rate: String(rateNum),
+          margin_percent: String(document.getElementById('cfgMarginPct').value || '25'),
+          margin_fixed: String(document.getElementById('cfgMarginFixed').value || '2000'),
+          max_surge_disable_percent: String(document.getElementById('cfgMaxSurgePct').value || '50'),
+          digitalcore_enabled: dcToggle && dcToggle.checked ? 'true' : 'false',
+          silvex_enabled: silToggle && silToggle.checked ? 'true' : 'false',
+        };
+        const res = await adminFetch('/api/admin/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Gagal menyimpan pengaturan', 'error');
+          return;
+        }
+        showToast('Pengaturan harga & provider berhasil disimpan', 'success');
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
+    }
+
+    async function loadDbMaintenanceStats() {
+      try {
+        const res = await adminFetch('/api/admin/maintenance/stats');
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success || !json.data) return;
+        const s = json.data;
+
+        const sizeStr = s.database_size_formatted || '-';
+        const elBadge = document.getElementById('dbSizeBadge');
+        const elModalSize = document.getElementById('modalCurrentDbSize');
+        if (elBadge) elBadge.textContent = `💾 Ukuran: ${sizeStr}`;
+        if (elModalSize) elModalSize.textContent = sizeStr;
+
+        const map = {
+          dbStatsTotalOrders: s.total_orders,
+          dbStatsExpiredOrders: s.expired_cancelled_orders,
+          dbStatsOrdersWithKeys: s.paid_orders,
+          dbStatsOldKeysCount: s.orders_with_keys_older_3_days,
+          dbStatsAdminLogs: s.total_login_logs,
+          dbStatsFailedLogs: s.failed_login_logs,
+          dbStatsCachedProducts: s.cached_products_count,
+          dbStatsVouchers: s.total_vouchers,
+        };
+        Object.keys(map).forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = String(map[id] ?? 0);
+        });
+      } catch (_) {}
+    }
+
+    function syncDbCheckboxes() {
+      const toggles = [
+        ['cleanOrdersCheck', 'cleanOrdersOptions', 'flex'],
+        ['cleanKeysCheck', 'cleanKeysOptions', 'block'],
+        ['cleanLogsCheck', 'cleanLogsOptions', 'block'],
+        ['cleanVouchersCheck', 'cleanVouchersOptions', 'block'],
+      ];
+      toggles.forEach(([chkId, optId, mode]) => {
+        const chk = document.getElementById(chkId);
+        const opt = document.getElementById(optId);
+        if (chk && opt) opt.style.display = chk.checked ? mode : 'none';
+      });
+      const ordersScope = document.getElementById('cleanOrdersScope');
+      const ordersDays = document.getElementById('cleanOrdersDays');
+      if (ordersScope && ordersDays) {
+        ordersDays.style.display = ordersScope.value === 'older_than' ? 'inline-block' : 'none';
+      }
+    }
+
+    async function submitDatabaseClean() {
+      const password = (document.getElementById('cleanAdminPassword')?.value || '').trim();
+      if (!password) {
+        showToast('Masukkan password admin untuk konfirmasi', 'warning');
+        return;
+      }
+
+      const payload = {
+        admin_password: password,
+        clean_orders: Boolean(document.getElementById('cleanOrdersCheck')?.checked),
+        orders_scope: document.getElementById('cleanOrdersScope')?.value || 'expired',
+        orders_older_than_days: parseInt(document.getElementById('cleanOrdersDays')?.value || '7', 10) || 7,
+        clean_delivered_keys: Boolean(document.getElementById('cleanKeysCheck')?.checked),
+        delivered_keys_older_than_days: parseInt(document.getElementById('cleanKeysDays')?.value || '7', 10) || 7,
+        clean_login_logs: Boolean(document.getElementById('cleanLogsCheck')?.checked),
+        login_logs_scope: document.getElementById('cleanLogsScope')?.value || 'older_than_7',
+        clean_vouchers: Boolean(document.getElementById('cleanVouchersCheck')?.checked),
+        vouchers_scope: document.getElementById('cleanVouchersScope')?.value || 'expired_or_used',
+        clean_cached_products: Boolean(document.getElementById('cleanCachedProductsCheck')?.checked),
+        vacuum: Boolean(document.getElementById('vacuumDbCheck')?.checked),
+      };
+
+      const btn = document.getElementById('btnSubmitDbClean');
+      const orig = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Membersihkan...';
+      }
+
+      try {
+        const res = await adminFetch('/api/admin/maintenance/clean', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success) {
+          showToast(json.error || 'Pembersihan database gagal', 'error');
+          return;
+        }
+        document.getElementById('cleanAdminPassword').value = '';
+        closeModal(dbModal);
+        showToast(json.message || 'Pembersihan database selesai dijalankan', 'success');
+        await loadDbMaintenanceStats();
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = orig;
+        }
+      }
+    }
+
+    if (dcToggle) dcToggle.addEventListener('change', () => syncSwitchBadge(dcToggle, dcBadge));
+    if (silToggle) silToggle.addEventListener('change', () => syncSwitchBadge(silToggle, silBadge));
+
+    const saveBtn = document.getElementById('btnSaveSettings');
+    if (saveBtn) saveBtn.addEventListener('click', saveSettings);
+
+    const openDbBtn = document.getElementById('btnOpenDbMaintenance');
+    if (openDbBtn) {
+      openDbBtn.addEventListener('click', () => {
+        syncDbCheckboxes();
+        loadDbMaintenanceStats();
+        openModal(dbModal);
+      });
+    }
+    ['closeDbMaintenanceModalBtn', 'closeDbMaintenanceModalBtn2'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => closeModal(dbModal));
+    });
+    ['cleanOrdersCheck', 'cleanKeysCheck', 'cleanLogsCheck', 'cleanVouchersCheck', 'cleanOrdersScope'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', syncDbCheckboxes);
+    });
+    const cleanSubmitBtn = document.getElementById('btnSubmitDbClean');
+    if (cleanSubmitBtn) cleanSubmitBtn.addEventListener('click', submitDatabaseClean);
+
+    registerPageRefresh(async () => {
+      await Promise.all([loadSettings(), loadDbMaintenanceStats()]);
+    });
+    loadSettings();
+    loadDbMaintenanceStats();
+    return true;
+  }
+
+  // =========================================================================
+  // 12. SECURITY LOGS CONTROLLER (security.html)
+  // =========================================================================
+
+  function initSecurityController() {
+    const tbody = document.getElementById('secLogsTableBody');
+    if (!tbody) return false;
+
+    const filterButtons = Array.from(document.querySelectorAll('[data-sec-filter]'));
+    const sortDescBtn = document.getElementById('btnSecOrderDesc');
+    const sortAscBtn = document.getElementById('btnSecOrderAsc');
+    const limitSelect = document.getElementById('secLimitSelect');
+    const searchInput = document.getElementById('secSearchInput');
+    const prevBtn = document.getElementById('btnSecPrev');
+    const nextBtn = document.getElementById('btnSecNext');
+
+    const state = {
+      status: 'ALL',
+      order: 'DESC',
+      limit: 50,
+      page: 1,
+      total: 0,
+      search: '',
+    };
+
+    function syncOrderButtons() {
+      const isDesc = state.order === 'DESC';
+      if (sortDescBtn) {
+        sortDescBtn.style.background = isDesc ? 'rgba(99, 102, 241, 0.28)' : 'transparent';
+        sortDescBtn.style.borderColor = isDesc ? 'rgba(129, 140, 248, 0.4)' : 'transparent';
+        sortDescBtn.style.color = isDesc ? '#fff' : 'var(--text-muted)';
+      }
+      if (sortAscBtn) {
+        sortAscBtn.style.background = !isDesc ? 'rgba(99, 102, 241, 0.28)' : 'transparent';
+        sortAscBtn.style.borderColor = !isDesc ? 'rgba(129, 140, 248, 0.4)' : 'transparent';
+        sortAscBtn.style.color = !isDesc ? '#fff' : 'var(--text-muted)';
+      }
+    }
+
+    async function loadSecurityStats() {
+      try {
+        const res = await adminFetch('/api/admin/security/stats');
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success || !json.data) return;
+        const d = json.data;
+
+        const successTotal = Number(d.total_success) || 0;
+        const failedTotal = Number(d.total_failed) || 0;
+
+        document.getElementById('secStatSuccess').textContent = String(successTotal);
+        document.getElementById('secStatFailed').textContent = String(failedTotal);
+        document.getElementById('countAllLogs').textContent = String(successTotal + failedTotal);
+        document.getElementById('countSuccessLogs').textContent = String(successTotal);
+        document.getElementById('countFailedLogs').textContent = String(failedTotal);
+
+        const lastIp = document.getElementById('secStatLastFailedIP');
+        const lastMeta = document.getElementById('secStatLastFailedMeta');
+        if (lastIp) lastIp.textContent = d.last_failed_ip || '-';
+        if (lastMeta) {
+          lastMeta.textContent = d.last_failed_at
+            ? `User "${d.last_failed_user || '-'}" · ${formatDateWIB(d.last_failed_at)}`
+            : 'Tidak ada upaya gagal tercatat';
+        }
+
+        const cur = d.current_session || {};
+        const curIp = document.getElementById('secStatCurrentIP');
+        const curMeta = document.getElementById('secStatCurrentMeta');
+        if (curIp) curIp.textContent = cur.ip_address || '-';
+        if (curMeta) {
+          curMeta.textContent = `${cur.location || 'Lokasi tidak diketahui'} · ${cur.device_info || 'Browser Admin'}`;
+        }
+      } catch (_) {}
+    }
+
+    async function loadSecurityLogs() {
+      const offset = (state.page - 1) * state.limit;
+      const qs = new URLSearchParams({
+        status: state.status === 'ALL' ? '' : state.status,
+        order: state.order,
+        limit: String(state.limit),
+        offset: String(offset),
+        search: state.search,
+      });
+
+      try {
+        const res = await adminFetch(`/api/admin/security/logs?${qs.toString()}`);
+        if (!res) return;
+        const json = await res.json();
+        if (!json.success || !json.data) return;
+
+        const logs = Array.isArray(json.data.logs) ? json.data.logs : [];
+        state.total = Number(json.data.total) || 0;
+        const totalPages = Math.max(1, Math.ceil(state.total / state.limit));
+
+        if (logs.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Tidak ada log keamanan ditemukan.</td></tr>';
+        } else {
+          tbody.innerHTML = logs
+            .map((l) => {
+              const isOk = String(l.status || '').toUpperCase() === 'SUCCESS';
+              const statusPill = isOk
+                ? '<span class="status-pill paid">Berhasil</span>'
+                : '<span class="status-pill failed">Ditolak</span>';
+              return `
+                <tr>
+                  <td style="white-space:nowrap;font-size:0.8rem;">${escapeHtml(formatDateWIB(l.login_at, true))}</td>
+                  <td class="mono-code" style="font-weight:600;color:#fff;">${escapeHtml(l.username || '-')}</td>
+                  <td>${statusPill}</td>
+                  <td class="mono-code" style="color:#93c5fd;">${escapeHtml(l.ip_address || '-')}</td>
+                  <td>${escapeHtml(l.location || '-')}</td>
+                  <td style="font-size:0.78rem;color:#cbd5e1;">${escapeHtml(l.device_info || l.user_agent || '-')}</td>
+                  <td style="font-size:0.78rem;color:${isOk ? 'var(--text-muted)' : '#fca5a5'};">${escapeHtml(l.failure_reason || (isOk ? 'Login sukses' : '-'))}</td>
+                </tr>
+              `;
+            })
+            .join('');
+        }
+
+        const infoEl = document.getElementById('secPaginationInfo');
+        const indEl = document.getElementById('secPageIndicator');
+        if (infoEl) {
+          const start = state.total === 0 ? 0 : offset + 1;
+          const end = Math.min(offset + logs.length, state.total);
+          infoEl.textContent = `Menampilkan ${start}–${end} dari ${state.total} log`;
+        }
+        if (indEl) indEl.textContent = `Hal ${state.page} / ${totalPages}`;
+        if (prevBtn) prevBtn.disabled = state.page <= 1;
+        if (nextBtn) nextBtn.disabled = state.page >= totalPages;
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:2.5rem;color:#f87171;">Gagal memuat log keamanan: ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    // Use e.currentTarget so clicks on child <span id="countFailedLogs"> work properly
+    filterButtons.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const current = e.currentTarget;
+        state.status = current.dataset.secFilter || 'ALL';
+        state.page = 1;
+        filterButtons.forEach((b) => b.classList.toggle('active', b === current));
+        loadSecurityLogs();
+      });
+    });
+
+    if (sortDescBtn) {
+      sortDescBtn.addEventListener('click', () => {
+        state.order = 'DESC';
+        state.page = 1;
+        syncOrderButtons();
+        loadSecurityLogs();
+      });
+    }
+    if (sortAscBtn) {
+      sortAscBtn.addEventListener('click', () => {
+        state.order = 'ASC';
+        state.page = 1;
+        syncOrderButtons();
+        loadSecurityLogs();
+      });
+    }
+    if (limitSelect) {
+      limitSelect.addEventListener('change', () => {
+        state.limit = parseInt(limitSelect.value, 10) || 50;
+        state.page = 1;
+        loadSecurityLogs();
+      });
+    }
+    if (searchInput) {
+      let timer = null;
+      searchInput.addEventListener('input', () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          state.search = searchInput.value.trim();
+          state.page = 1;
+          loadSecurityLogs();
+        }, 250);
+      });
+    }
+    if (prevBtn) {
+      prevBtn.addEventListener('click', () => {
+        if (state.page > 1) {
+          state.page -= 1;
+          loadSecurityLogs();
+        }
+      });
+    }
+    if (nextBtn) {
+      nextBtn.addEventListener('click', () => {
+        const totalPages = Math.max(1, Math.ceil(state.total / state.limit));
+        if (state.page < totalPages) {
+          state.page += 1;
+          loadSecurityLogs();
+        }
+      });
+    }
+
+    const refreshBtn = document.getElementById('btnRefreshSecurity');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        await Promise.all([loadSecurityStats(), loadSecurityLogs()]);
+        refreshBtn.disabled = false;
+        showToast('Log keamanan diperbarui', 'info');
+      });
+    }
+
+    syncOrderButtons();
+    registerPageRefresh(async () => {
+      await Promise.all([loadSecurityStats(), loadSecurityLogs()]);
+    });
+    loadSecurityStats();
+    loadSecurityLogs();
+    return true;
+  }
+
+  // =========================================================================
+  // 13. BOOTSTRAP ON DOM READY
+  // =========================================================================
+
+  document.addEventListener('DOMContentLoaded', () => {
+    // Redirect unauthenticated visitors (all admin pages except login)
+    if (!window.location.pathname.includes('/admin/login') && !getToken()) {
+      redirectToLogin();
+      return;
+    }
+
+    setupGlobalModalDismiss();
+    setupAppShellNavigation();
+
+    // DigitalCore Catalog (products.html)
+    initUpstreamCatalogController({
+      tbodyId: 'adminProductsTableBody',
+      apiEndpoint: '/api/admin/products',
+      searchId: 'searchProdInput',
+      sortId: 'sortProdSelect',
+      paginationId: 'productsPagination',
+      filterAttr: 'data-pfilter',
+      modalId: 'editProductModal',
+      badgeTotalId: 'totalProdsBadge',
+      cntTotalId: 'cntTotalProds',
+      cntActiveId: 'cntActiveProds',
+      cntHiddenId: 'cntHiddenProds',
+      cntCustomId: 'cntCustomProds',
+      containLogo: false,
+      enableLogoPicker: false,
+      smartSilvexStock: false,
+      ids: {
+        logoPreview: 'edProdLogo',
+        origName: 'edOriginalName',
+        slug: 'edProdSlug',
+        usd: 'edProdUSD',
+        modalIdr: 'edProdModalIDR',
+        envPrice: 'edProdEnvPrice',
+        isActive: 'edIsActive',
+        isForceOut: 'edIsForceOutOfStock',
+        customName: 'edCustomName',
+        customType: 'edCustomType',
+        defaultTypeNotice: 'edDefaultTypeNotice',
+        customRegion: 'edCustomRegion',
+        defaultRegionNotice: 'edDefaultRegionNotice',
+        customWarranty: 'edCustomWarranty',
+        defaultWarrantyNotice: 'edDefaultWarrantyNotice',
+        customStock: 'edCustomStock',
+        defaultStockNotice: 'edDefaultStockNotice',
+        customPrice: 'edCustomPrice',
+        minPriceNotice: 'edMinPriceNotice',
+        promoPrice: 'edPromoPrice',
+        minPromoNotice: 'edMinPromoNotice',
+        customDesc: 'edCustomDesc',
+        customTerms: 'edCustomTerms',
+        closeBtn: 'closeEditModalBtn',
+        cancelBtn: 'btnCancelEdit',
+        saveBtn: 'btnSaveProduct',
+        resetBtn: 'btnResetProduct',
+      },
+    });
+
+    // Silvex AI Catalog (silvex-products.html)
+    initUpstreamCatalogController({
+      tbodyId: 'adminSilvexTableBody',
+      apiEndpoint: '/api/admin/silvex/products',
+      searchId: 'searchSilvexInput',
+      sortId: 'sortSilvexSelect',
+      paginationId: 'silvexPagination',
+      filterAttr: 'data-sfilter',
+      modalId: 'editSilvexModal',
+      badgeTotalId: 'totalSilvexBadge',
+      cntTotalId: 'cntTotalSilvex',
+      cntActiveId: 'cntActiveSilvex',
+      cntHiddenId: 'cntHiddenSilvex',
+      cntCustomId: null,
+      containLogo: true,
+      enableLogoPicker: true,
+      smartSilvexStock: true,
+      ids: {
+        logoPreview: 'edSilvexLogoPreview',
+        logoPresetContainer: 'silvexLogoPresetButtons',
+        customLogoInput: 'edSilvexCustomLogo',
+        clearLogoBtn: 'btnClearSilvexLogo',
+        origName: 'edSilvexOriginalName',
+        slug: 'edSilvexSlug',
+        usd: 'edSilvexUSD',
+        modalIdr: 'edSilvexModalIDR',
+        envPrice: 'edSilvexEnvPrice',
+        isActive: 'edSilvexIsActive',
+        isForceOut: 'edSilvexIsForceOutOfStock',
+        customName: 'edSilvexCustomName',
+        customType: 'edSilvexCustomType',
+        defaultTypeNotice: 'edSilvexDefaultTypeNotice',
+        customRegion: 'edSilvexCustomRegion',
+        defaultRegionNotice: 'edSilvexDefaultRegionNotice',
+        customWarranty: 'edSilvexCustomWarranty',
+        defaultWarrantyNotice: 'edSilvexDefaultWarrantyNotice',
+        customStock: 'edSilvexCustomStock',
+        defaultStockNotice: 'edSilvexDefaultStockNotice',
+        customPrice: 'edSilvexCustomPrice',
+        minPriceNotice: 'edSilvexMinPriceNotice',
+        promoPrice: 'edSilvexPromoPrice',
+        minPromoNotice: 'edSilvexMinPromoNotice',
+        customDesc: 'edSilvexCustomDesc',
+        customTerms: 'edSilvexCustomTerms',
+        closeBtn: 'closeSilvexModalBtn',
+        cancelBtn: 'btnCancelSilvexEdit',
+        saveBtn: 'btnSaveSilvexProduct',
+        resetBtn: 'btnResetSilvexProduct',
+      },
+    });
+
+    initLocalProductsController();
+    initOrdersController();
+    initReviewsAndEtalaseController();
+    initTranslationsController();
+    initVouchersController();
+    initAnnouncementController();
+    initSettingsController();
+    initSecurityController();
+  });
+})();
