@@ -6,7 +6,7 @@
   <title>Produk DigitalCore — Admin Digimest</title>
   <link rel="icon" type="image/png" href="/logo/digimest_icon.png">
   <link rel="stylesheet" href="/css/style.css">
-  <link rel="stylesheet" href="/css/admin.css?v=6.5.0">
+  <link rel="stylesheet" href="/css/admin.css?v=6.6.0">
 </head>
 <body>
 
@@ -196,7 +196,26 @@
               <button type="button" class="tag-btn" data-pfilter="ACTIVE">Aktif</button>
               <button type="button" class="tag-btn" data-pfilter="HIDDEN">Tersembunyi</button>
               <button type="button" class="tag-btn" data-pfilter="CUSTOM">Kustom</button>
+              <button type="button" class="tag-btn" data-pfilter="PENDING_APPROVAL">⏳ Menunggu Izin <span id="cntPendingDcBadge">(0)</span></button>
+              <button type="button" class="tag-btn" data-pfilter="APPROVED">✅ Berizin</button>
             </div>
+          </div>
+        </div>
+
+        <!-- Freeze API Banner (DigitalCore) -->
+        <div id="dcFreezeBanner" class="freeze-banner">
+          <div class="freeze-banner-left">
+            <div class="freeze-banner-title">
+              <span>❄️ Mode Freeze API (DigitalCore)</span>
+              <span id="dcFreezeBadge" class="status-pill muted">○ Nonaktif</span>
+            </div>
+            <div id="dcFreezeDesc" class="freeze-banner-desc">
+              Produk baru dari DigitalCore otomatis tampil di etalase jika Freeze API tidak diaktifkan.
+            </div>
+          </div>
+          <div class="freeze-banner-actions">
+            <button type="button" id="btnApproveAllDcPending" class="btn-action-mini btn-approve-mini" hidden>✅ Izinkan Semua (0)</button>
+            <button type="button" id="btnToggleDcFreeze" class="btn-freeze-toggle">❄️ Aktifkan Freeze API</button>
           </div>
         </div>
 
@@ -379,6 +398,6 @@
   <div id="toast" class="toast-notice" role="status" aria-live="polite"></div>
 
   <script src="/js/api-config.js?v=6.5.0"></script>
-  <script src="/js/admin.js?v=6.5.0"></script>
+  <script src="/js/admin.js?v=6.6.0"></script>
 </body>
 </html>

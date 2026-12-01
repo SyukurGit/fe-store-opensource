@@ -74,6 +74,21 @@
     return res;
   }
 
+  async function parseApiJson(res) {
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch (_) {
+      return {
+        success: false,
+        error:
+          res.status === 404
+            ? 'Endpoint Freeze API belum ada di server API (HTTP 404). Pastikan backend sudah di-update atau terhubung ke server lokal.'
+            : `Server mengembalikan respons non-JSON (HTTP ${res.status}).`,
+      };
+    }
+  }
+
   window.adminFetch = adminFetch;
 
   // =========================================================================
@@ -765,6 +780,26 @@
     const filterButtons = Array.from(document.querySelectorAll(`[${cfg.filterAttr}]`));
     const modal = document.getElementById(cfg.modalId);
 
+    const isSilvex = cfg.tbodyId === 'adminSilvexTableBody';
+    const providerId = cfg.providerId || (isSilvex ? 'SILVEX' : 'DIGITALCORE');
+    const freezeIds = cfg.freezeIds || (isSilvex
+      ? {
+          banner: 'silvexFreezeBanner',
+          desc: 'silvexFreezeDesc',
+          badge: 'silvexFreezeBadge',
+          approveAllBtn: 'btnApproveAllSilvexPending',
+          toggleBtn: 'btnToggleSilvexFreeze',
+          pendingBadge: 'cntPendingSilvexBadge',
+        }
+      : {
+          banner: 'dcFreezeBanner',
+          desc: 'dcFreezeDesc',
+          badge: 'dcFreezeBadge',
+          approveAllBtn: 'btnApproveAllDcPending',
+          toggleBtn: 'btnToggleDcFreeze',
+          pendingBadge: 'cntPendingDcBadge',
+        });
+
     const state = {
       all: [],
       filtered: [],
@@ -774,7 +809,49 @@
       perPage: 25,
       editingSlug: null,
       presetsRendered: false,
+      freezeEnabled: false,
+      pendingCount: 0,
     };
+
+    function renderFreezeBanner() {
+      const banner = document.getElementById(freezeIds.banner);
+      const badge = document.getElementById(freezeIds.badge);
+      const desc = document.getElementById(freezeIds.desc);
+      const toggleBtn = document.getElementById(freezeIds.toggleBtn);
+      const approveAllBtn = document.getElementById(freezeIds.approveAllBtn);
+      const pendingBadge = document.getElementById(freezeIds.pendingBadge);
+
+      const pendingCount = Number(state.pendingCount) || 0;
+      if (pendingBadge) {
+        pendingBadge.textContent = `(${pendingCount})`;
+      }
+      if (banner) {
+        banner.classList.toggle('is-frozen', Boolean(state.freezeEnabled));
+      }
+      if (badge) {
+        badge.className = state.freezeEnabled ? 'status-pill frozen' : 'status-pill muted';
+        badge.textContent = state.freezeEnabled ? '❄️ FROZEN' : '○ Nonaktif';
+      }
+      if (desc) {
+        const providerLabel = isSilvex ? 'Silvex AI' : 'DigitalCore';
+        if (state.freezeEnabled) {
+          desc.textContent = pendingCount > 0
+            ? `Freeze API aktif — produk baru dari ${providerLabel} otomatis ditahan. Saat ini ada ${pendingCount} produk menunggu izin sebelum tampil ke pembeli.`
+            : `Freeze API aktif — hanya produk berizin yang tampil di toko. Produk baru dari ${providerLabel} akan masuk daftar Menunggu Izin.`;
+        } else {
+          desc.textContent = `Freeze API nonaktif — produk baru dari ${providerLabel} otomatis tampil sesuai status aktif dan stok upstream.`;
+        }
+      }
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('is-frozen', Boolean(state.freezeEnabled));
+        toggleBtn.textContent = state.freezeEnabled ? '🔓 Nonaktifkan Freeze' : '❄️ Aktifkan Freeze API';
+      }
+      if (approveAllBtn) {
+        resetArmState(approveAllBtn);
+        approveAllBtn.hidden = pendingCount <= 0;
+        approveAllBtn.textContent = `✅ Izinkan Semua (${pendingCount})`;
+      }
+    }
 
     function isCustomStockActive(p) {
       if (!cfg.smartSilvexStock) {
@@ -814,6 +891,8 @@
         if (state.filter === 'HIDDEN' && p.is_active) return false;
         if (state.filter === 'CUSTOM' && !p.is_customized) return false;
         if (state.filter === 'FORCED' && !p.is_force_out_of_stock) return false;
+        if (state.filter === 'PENDING_APPROVAL' && !p.is_pending_approval) return false;
+        if (state.filter === 'APPROVED' && !p.is_approved) return false;
         if (!q) return true;
         return (
           String(p.name || '').toLowerCase().includes(q) ||
@@ -888,9 +967,26 @@
             : stockNum > 0
             ? `<span class="status-pill paid">Stok ${stockNum}</span>`
             : '<span class="status-pill failed">Habis (0)</span>';
-          const visibilityPill = p.is_active
-            ? '<span class="status-pill paid">● Tampil</span>'
-            : '<span class="status-pill muted">○ Tersembunyi</span>';
+          let visibilityPill = '';
+          if (p.is_pending_approval) {
+            visibilityPill = '<span class="status-pill frozen">❄️ Menunggu Izin</span>';
+          } else if (!p.is_active) {
+            visibilityPill = '<span class="status-pill muted">○ Tersembunyi</span>';
+          } else if (state.freezeEnabled && !p.is_approved) {
+            visibilityPill = '<span class="status-pill frozen">🔒 Cabut Izin</span>';
+          } else if (state.freezeEnabled && p.is_approved) {
+            visibilityPill = '<span class="status-pill paid">✅ Tampil (Berizin)</span>';
+          } else {
+            visibilityPill = '<span class="status-pill paid">● Tampil</span>';
+          }
+
+          const canApprove = Boolean(p.is_pending_approval || (state.freezeEnabled && !p.is_approved));
+          const canRevoke = Boolean(state.freezeEnabled && p.is_approved && !p.is_pending_approval);
+          const approvalBtn = canApprove
+            ? `<button type="button" class="btn-action-mini btn-approve-mini" data-approve-slug="${escapeAttr(p.slug)}" title="Izinkan tampil di toko">✅ Izinkan</button>`
+            : canRevoke
+            ? `<button type="button" class="btn-action-mini" data-revoke-slug="${escapeAttr(p.slug)}" title="Cabut izin tampil di toko" aria-label="Cabut izin produk">🔒</button>`
+            : '';
 
           return `
             <tr data-row-key="${escapeAttr(p.slug)}">
@@ -924,7 +1020,10 @@
               <td>${promoHtml}</td>
               <td>${visibilityPill}</td>
               <td style="text-align:right;">
-                <button type="button" class="btn-table-action" data-edit-slug="${escapeAttr(p.slug)}">✏️ Edit</button>
+                <div style="display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;">
+                  ${approvalBtn}
+                  <button type="button" class="btn-table-action" data-edit-slug="${escapeAttr(p.slug)}">✏️ Edit</button>
+                </div>
               </td>
             </tr>
           `;
@@ -1117,6 +1216,102 @@
       }
     }
 
+    async function toggleProviderFreeze() {
+      const toggleBtn = document.getElementById(freezeIds.toggleBtn);
+      const nextFrozen = !state.freezeEnabled;
+      if (toggleBtn) {
+        toggleBtn.disabled = true;
+        toggleBtn.textContent = nextFrozen ? 'Mengaktifkan...' : 'Menonaktifkan...';
+      }
+      const savedScrollY = window.scrollY;
+      try {
+        const res = await adminFetch(`/api/admin/providers/${encodeURIComponent(providerId)}/freeze`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ frozen: nextFrozen }),
+        });
+        if (!res) return;
+        const json = await parseApiJson(res);
+        if (!json.success) {
+          showToast(json.error || 'Gagal mengubah status Freeze API', 'error');
+          return;
+        }
+        showToast(
+          json.message || (nextFrozen ? 'Freeze API diaktifkan' : 'Freeze API dinonaktifkan'),
+          'success'
+        );
+        await loadProducts({ silent: true, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (toggleBtn) toggleBtn.disabled = false;
+        renderFreezeBanner();
+      }
+    }
+
+    async function approveAllPending() {
+      const approveAllBtn = document.getElementById(freezeIds.approveAllBtn);
+      if (!approveAllBtn || state.pendingCount <= 0) return;
+      if (!armConfirm(approveAllBtn, `⚠️ Klik Lagi untuk Izinkan (${state.pendingCount})`)) return;
+
+      approveAllBtn.disabled = true;
+      approveAllBtn.textContent = 'Mengizinkan...';
+      const savedScrollY = window.scrollY;
+      try {
+        const res = await adminFetch(`/api/admin/providers/${encodeURIComponent(providerId)}/approve-pending`, {
+          method: 'POST',
+        });
+        if (!res) return;
+        const json = await parseApiJson(res);
+        if (!json.success) {
+          showToast(json.error || 'Gagal mengizinkan produk menunggu izin', 'error');
+          return;
+        }
+        showToast(json.message || 'Semua produk menunggu izin telah diizinkan', 'success');
+        await loadProducts({ silent: true, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        approveAllBtn.disabled = false;
+        renderFreezeBanner();
+      }
+    }
+
+    async function setProductApproval(slug, approved, triggerBtn) {
+      if (!slug) return;
+      const savedScrollY = window.scrollY;
+      const origText = triggerBtn ? triggerBtn.textContent : '';
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.textContent = approved ? 'Mengizinkan...' : 'Menahan...';
+      }
+      try {
+        const res = await adminFetch(`/api/admin/products/${encodeURIComponent(slug)}/approval`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ approved: Boolean(approved), provider: providerId }),
+        });
+        if (!res) return;
+        const json = await parseApiJson(res);
+        if (!json.success) {
+          showToast(json.error || 'Gagal memperbarui izin produk', 'error');
+          return;
+        }
+        showToast(
+          json.message || (approved ? 'Produk diizinkan tampil di etalase' : 'Izin tampil produk dicabut'),
+          'success'
+        );
+        await loadProducts({ silent: true, focusKey: slug, savedScrollY });
+      } catch (err) {
+        showToast('Terjadi kesalahan: ' + err.message, 'error');
+      } finally {
+        if (triggerBtn && triggerBtn.isConnected) {
+          triggerBtn.disabled = false;
+          triggerBtn.textContent = origText;
+        }
+      }
+    }
+
     async function loadProducts({ silent = false, focusKey = null, savedScrollY = null } = {}) {
       if (!silent) {
         tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2.5rem;color:var(--text-muted);">Memuat katalog produk...</td></tr>';
@@ -1132,7 +1327,12 @@
           return;
         }
         state.all = Array.isArray(json.data) ? json.data : [];
+        state.freezeEnabled = Boolean(json.freeze_enabled);
+        state.pendingCount = typeof json.pending_count === 'number'
+          ? json.pending_count
+          : state.all.filter((p) => Boolean(p.is_pending_approval)).length;
         updateCounters();
+        renderFreezeBanner();
         applyFilterAndRender({ resetPage: !silent && !focusKey, focusKey, savedScrollY });
       } catch (err) {
         if (!silent) {
@@ -1143,9 +1343,24 @@
 
     // Event wiring
     tbody.addEventListener('click', (e) => {
+      const approveBtn = e.target.closest('[data-approve-slug]');
+      if (approveBtn) {
+        setProductApproval(approveBtn.dataset.approveSlug, true, approveBtn);
+        return;
+      }
+      const revokeBtn = e.target.closest('[data-revoke-slug]');
+      if (revokeBtn) {
+        setProductApproval(revokeBtn.dataset.revokeSlug, false, revokeBtn);
+        return;
+      }
       const btn = e.target.closest('[data-edit-slug]');
       if (btn) openEdit(btn.dataset.editSlug);
     });
+
+    const toggleFreezeBtn = document.getElementById(freezeIds.toggleBtn);
+    const approveAllBtn = document.getElementById(freezeIds.approveAllBtn);
+    if (toggleFreezeBtn) toggleFreezeBtn.addEventListener('click', toggleProviderFreeze);
+    if (approveAllBtn) approveAllBtn.addEventListener('click', approveAllPending);
 
     if (searchInput) {
       searchInput.addEventListener('input', () => applyFilterAndRender({ resetPage: true }));
@@ -3674,6 +3889,10 @@
     const dcBadge = document.getElementById('badgeDcSwitchState');
     const silToggle = document.getElementById('cfgSilvexEnabled');
     const silBadge = document.getElementById('badgeSilvexSwitchState');
+    const dcFreezeToggle = document.getElementById('cfgDigitalCoreFreeze');
+    const dcFreezeBadge = document.getElementById('badgeDcFreezeState');
+    const silFreezeToggle = document.getElementById('cfgSilvexFreeze');
+    const silFreezeBadge = document.getElementById('badgeSilvexFreezeState');
     const dbModal = document.getElementById('dbMaintenanceModal');
 
     function syncSwitchBadge(input, badge) {
@@ -3682,6 +3901,14 @@
       badge.textContent = on ? '● ON (AKTIF)' : '○ OFF (NONAKTIF)';
       badge.style.background = on ? 'rgba(16, 185, 129, 0.2)' : 'rgba(148, 163, 184, 0.16)';
       badge.style.color = on ? '#34d399' : '#94a3b8';
+    }
+
+    function syncFreezeBadge(input, badge) {
+      if (!input || !badge) return;
+      const on = Boolean(input.checked);
+      badge.textContent = on ? '❄️ FROZEN (AKTIF)' : '○ OFF (NONAKTIF)';
+      badge.style.background = on ? 'rgba(56, 189, 248, 0.2)' : 'rgba(148, 163, 184, 0.16)';
+      badge.style.color = on ? '#38bdf8' : '#94a3b8';
     }
 
     async function loadSettings() {
@@ -3698,8 +3925,12 @@
         document.getElementById('cfgMaxSurgePct').value = d.max_surge_disable_percent || '50';
         if (dcToggle) dcToggle.checked = d.digitalcore_enabled !== 'false';
         if (silToggle) silToggle.checked = d.silvex_enabled !== 'false';
+        if (dcFreezeToggle) dcFreezeToggle.checked = d.digitalcore_freeze_new === 'true';
+        if (silFreezeToggle) silFreezeToggle.checked = d.silvex_freeze_new === 'true';
         syncSwitchBadge(dcToggle, dcBadge);
         syncSwitchBadge(silToggle, silBadge);
+        syncFreezeBadge(dcFreezeToggle, dcFreezeBadge);
+        syncFreezeBadge(silFreezeToggle, silFreezeBadge);
       } catch (_) {}
     }
 
@@ -3725,6 +3956,8 @@
           max_surge_disable_percent: String(document.getElementById('cfgMaxSurgePct').value || '50'),
           digitalcore_enabled: dcToggle && dcToggle.checked ? 'true' : 'false',
           silvex_enabled: silToggle && silToggle.checked ? 'true' : 'false',
+          digitalcore_freeze_new: dcFreezeToggle && dcFreezeToggle.checked ? 'true' : 'false',
+          silvex_freeze_new: silFreezeToggle && silFreezeToggle.checked ? 'true' : 'false',
         };
         const res = await adminFetch('/api/admin/settings', {
           method: 'POST',
@@ -3732,7 +3965,7 @@
           body: JSON.stringify(payload),
         });
         if (!res) return;
-        const json = await res.json();
+        const json = await parseApiJson(res);
         if (!json.success) {
           showToast(json.error || 'Gagal menyimpan pengaturan', 'error');
           return;
@@ -3855,6 +4088,8 @@
 
     if (dcToggle) dcToggle.addEventListener('change', () => syncSwitchBadge(dcToggle, dcBadge));
     if (silToggle) silToggle.addEventListener('change', () => syncSwitchBadge(silToggle, silBadge));
+    if (dcFreezeToggle) dcFreezeToggle.addEventListener('change', () => syncFreezeBadge(dcFreezeToggle, dcFreezeBadge));
+    if (silFreezeToggle) silFreezeToggle.addEventListener('change', () => syncFreezeBadge(silFreezeToggle, silFreezeBadge));
 
     const saveBtn = document.getElementById('btnSaveSettings');
     if (saveBtn) saveBtn.addEventListener('click', saveSettings);

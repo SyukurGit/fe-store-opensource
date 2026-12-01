@@ -6,7 +6,7 @@
   <title>Pengaturan Toko — Admin Digimest</title>
   <link rel="icon" type="image/png" href="/logo/digimest_icon.png">
   <link rel="stylesheet" href="/css/style.css">
-  <link rel="stylesheet" href="/css/admin.css?v=6.5.0">
+  <link rel="stylesheet" href="/css/admin.css?v=6.6.0">
 </head>
 <body>
 
@@ -223,6 +223,48 @@
                 <div class="switch-container">
                   <label class="switch">
                     <input type="checkbox" id="cfgSilvexEnabled" checked>
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Switch Freeze API DigitalCore -->
+            <div style="background: rgba(14, 165, 233, 0.08); border: 1px solid rgba(56, 189, 248, 0.28); border-radius: 10px; padding: 14px 16px;">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div style="flex: 1; min-width: 220px;">
+                  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span style="font-weight: 700; color: #fff; font-size: 0.92rem;">❄️ Freeze API DigitalCore</span>
+                    <span id="badgeDcFreezeState" style="font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.16); color: #94a3b8;">○ OFF (NONAKTIF)</span>
+                  </div>
+                  <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 4px; line-height: 1.45;">
+                    Saat aktif, produk baru dari DigitalCore tidak otomatis tampil di toko. Hanya produk yang sudah diizinkan yang tampil (stok &amp; kurs tetap tersinkron).
+                  </div>
+                </div>
+                <div class="switch-container">
+                  <label class="switch" aria-label="Toggle Freeze API DigitalCore">
+                    <input type="checkbox" id="cfgDigitalCoreFreeze">
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Switch Freeze API Silvex AI -->
+            <div style="background: rgba(56, 189, 248, 0.07); border: 1px solid rgba(56, 189, 248, 0.26); border-radius: 10px; padding: 14px 16px;">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div style="flex: 1; min-width: 220px;">
+                  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span style="font-weight: 700; color: #fff; font-size: 0.92rem;">❄️ Freeze API Silvex AI</span>
+                    <span id="badgeSilvexFreezeState" style="font-size: 0.7rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(148, 163, 184, 0.16); color: #94a3b8;">○ OFF (NONAKTIF)</span>
+                  </div>
+                  <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 4px; line-height: 1.45;">
+                    Saat aktif, produk baru dari Silvex AI ditahan sebagai Menunggu Izin dan hanya tampil ke pembeli setelah diizinkan manual.
+                  </div>
+                </div>
+                <div class="switch-container">
+                  <label class="switch" aria-label="Toggle Freeze API Silvex AI">
+                    <input type="checkbox" id="cfgSilvexFreeze">
                     <span class="slider"></span>
                   </label>
                 </div>
@@ -509,6 +551,6 @@
   <div id="toast" class="toast-notice" role="status" aria-live="polite"></div>
 
   <script src="/js/api-config.js?v=6.5.0"></script>
-  <script src="/js/admin.js?v=6.5.0"></script>
+  <script src="/js/admin.js?v=6.6.0"></script>
 </body>
 </html>
