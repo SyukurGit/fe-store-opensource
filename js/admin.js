@@ -12,6 +12,7 @@
   let toastTimer = null;
   let activePageRefresh = null;
   let lastStatsFetchAt = 0;
+  let redirectingToLogin = false;
 
   // =========================================================================
   // 1. AUTH & NETWORK HELPERS
@@ -37,8 +38,10 @@
   }
 
   function redirectToLogin() {
+    if (redirectingToLogin) return;
     clearAdminSession();
     if (!window.location.pathname.includes('/admin/login')) {
+      redirectingToLogin = true;
       window.location.href = '/admin/login';
     }
   }
@@ -58,7 +61,6 @@
     }
 
     const headers = Object.assign({}, options.headers || {});
-    headers['X-Admin-Token'] = token;
     headers['Authorization'] = `Bearer ${token}`;
 
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
